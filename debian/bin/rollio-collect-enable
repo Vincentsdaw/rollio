@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Install or update the system rollio-collect config and enable the unit.
+set -euo pipefail
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+ROLLIO_CONFIG_DIR=/etc/rollio
+ROLLIO_CONFIG_PATH="$ROLLIO_CONFIG_DIR/config.toml"
+
+usage() {
+    cat <<'EOF'
+Usage: rollio-collect-enable [options] <config.toml>
+
+Install or update /etc/rollio/config.toml from the given file, then enable
+rollio-collect.service. Re-run with a new config path to update the system
+config without disabling the service.
+
+Must be run as root (e.g. sudo rollio-collect-enable ...).
+
+Options:
+  --start       Start or restart the service after installing the config.
+  -h, --help    Show this help.
+EOF
+}
+
+START=0
+CONFIG=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --start)
+            START=1
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        -*)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *)
+            if [[ -n "$CONFIG" ]]; then
+                echo "Unexpected extra argument: $1" >&2
+                exit 1
+            fi
+            CONFIG="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ "$(id -u)" -ne 0 ]]; then
+    echo "rollio-collect-enable must be run as root (e.g. sudo rollio-collect-enable ...)." >&2
+    exit 1
+fi
+
+if [[ -z "$CONFIG" ]]; then
+    usage >&2
+    exit 1
+fi
+
+if [[ ! -f "$CONFIG" ]]; then
+    echo "Config file not found: $CONFIG" >&2
+    exit 1
+fi
+
+if ! command -v systemctl >/dev/null 2>&1; then
+    echo "systemctl is required but was not found on PATH." >&2
+    exit 1
+fi
+
+CONFIG_ABS="$(readlink -f "$CONFIG")"
+
+mkdir -p "$ROLLIO_CONFIG_DIR" /var/lib/rollio/upload-spool
+chmod 0755 "$ROLLIO_CONFIG_DIR"
+
+cp "$CONFIG_ABS" "$ROLLIO_CONFIG_PATH"
+chmod 0644 "$ROLLIO_CONFIG_PATH"
+
+systemctl daemon-reload
+systemctl enable rollio-collect.service
+echo "Enabled rollio-collect.service (config installed at $ROLLIO_CONFIG_PATH from $CONFIG_ABS)"
+
+if [[ "$START" -eq 1 ]]; then
+    systemctl restart rollio-collect.service
+    echo "Started rollio-collect.service"
+    systemctl status rollio-collect.service --no-pager || true
+fi

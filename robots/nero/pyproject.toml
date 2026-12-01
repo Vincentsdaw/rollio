@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68", "wheel", "setuptools_scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rollio-device-nero"
+dynamic = ["version"]
+description = "AGX Nero (7-DOF arm + AGX gripper) device driver for the Rollio framework"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pin>=3.0",
+    # iceoryx2's on-disk IPC metadata is patch-version sensitive. Keep the
+    # Python binding exactly aligned with the vendored Rust workspace version;
+    # mixing 0.9.3 Python with 0.9.1 Rust causes SystemInFlux at service open.
+    "iceoryx2==0.9.1",
+    "pyAgxArm @ git+https://github.com/agilexrobotics/pyAgxArm.git@cc498c00af0bcb9e297943e94f4792c0e3ee5b2c",
+    "tomli>=2.0.1; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+rollio-device-agx-nero = "rollio_device_nero.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+rollio_device_nero = [
+    "assets/*.urdf",
+    "assets/*.txt",
+]
+
+# Version is git-tag-derived (setuptools_scm), matching build.py / build-info.
+# `root` points at the repo root (this package lives in robots/nero). build.py
+# passes SETUPTOOLS_SCM_PRETEND_VERSION so CI wheels match the deb version even
+# on shallow clones; `fallback_version` covers tarball builds with no git.
+[tool.setuptools_scm]
+root = "../.."
+fallback_version = "0.0.0"
+
+# Released installs use PyPI (iceoryx2) and upstream GitHub (pyAgxArm). For
+# repo development you can `pip install -e` third_party copies to override.

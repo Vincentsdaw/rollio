@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "build-info",
+    "rollio-bus",
+    "rollio-types",
+    "controller",
+    "visualizer",
+    "teleop-router",
+    "encoder",
+    "encoder-x5",
+    "episode-lerobot",
+    "episode-mcap",
+    "storage/local",
+    "storage/local-lerobot",
+    "storage/dataloop",
+    "monitor",
+    "robots/pseudo",
+    "robots/airbot_play_rust",
+    "robots/airbot_replay_rust",
+    "robots/gripper_cora",
+    "cora-bridge",
+    "cora-relay-client",
+    "robots/cmd",
+    "robots/cmd-core",
+    "robots/cmd-native",
+    "robots/xrobot",
+    "sensors/imu_cora",
+    "sensors/tactile_cora",
+    "sensors/metadata_cora",
+    "sensors/button_cora",
+    "sensors/paxini_high_speed",
+    "test/test-publisher",
+    "cameras/v4l2",
+    "cameras/camera_cora",
+    "test/bus-tap",
+    "test/iox2-perf",
+    "web-gateway",
+    "control-server",
+    "utils/mcap-validate",
+    "utils/episode-cli",
+]
+exclude = ["third_party"]
+
+# Override ffmpeg-sys-next 8.1.0 from crates.io with our vendored fork
+# (third_party/ffmpeg-sys-next). The fork compiles the build-time
+# version-detection probe against target ffmpeg headers when cross-
+# compiling so rollio-encoder binds the same feature flags bindgen sees.
+# Native amd64 builds are unchanged because HOST == TARGET.
+[patch.crates-io]
+ffmpeg-sys-next = { path = "third_party/ffmpeg-sys-next" }

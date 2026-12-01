@@ -1,0 +1,68 @@
+# Rust
+target/
+
+# C++ -- the canonical layout is `cameras/build-<arch>-<profile>/`
+# (e.g. cameras/build-amd64-debug/, cameras/build-arm64-release/) so
+# all four (TARGET_ARCH, BUILD_TYPE) combos coexist on disk. The
+# legacy paths `cpp/build/` and `cameras/build/` are also matched
+# below for backwards compat with older checkouts.
+cpp/build/
+cameras/build/
+cameras/build-*/
+
+# Node / terminal UI
+ui/node_modules/
+ui/terminal/node_modules/
+ui/terminal/dist/
+ui/terminal/wasm/
+ui/terminal/native/
+ui/terminal/.deb-vendor/
+ui/web/node_modules/
+ui/web/dist/
+
+# 本地存档：排除安装包和发布压缩包
+/prebuilt/*.deb
+/prebuilt/*.whl
+/prebuilt/*.tar.xz
+/piper-teleop-package/dist/
+/assets/test.mov
+
+# 保留在本地的旧 Git 指向文件
+.git.disabled-local-baseline
+# Editor
+.vscode/
+*.swp
+*.swo
+
+external/reference
+
+**/__pycache__/
+.understand-anything/
+*.STL
+logs/
+output/
+**/*.egg-info/
+
+# build.py package (dpkg-deb staging + .deb + .whl output)
+.deb-staging/
+build-provenance.txt
+dist/*.deb
+dist/*.whl
+robots/nero/build
+rollio-logs/
+
+**/node_modules
+# Cross-compile sysroot (populated from prebuilt/ by `build.py sysroot`)
+.sysroot/
+
+# Extracted Cora SDK roots from prebuilt/cora-sdk_*_<arch>.deb
+prebuilt/cora-sdk-amd64/
+prebuilt/cora-sdk-arm64/
+
+.cargo-home
+.agents
+.claude/settings.local.json
+skills-lock.json
+
+# Local agent instructions
+AGENTS.md

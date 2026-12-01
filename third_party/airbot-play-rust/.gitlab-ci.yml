@@ -1,0 +1,91 @@
+stages:
+  - precommit
+  - package
+  - release
+
+default:
+  before_script:
+    - ': "${SUBMODULE_GIT_USER:?SUBMODULE_GIT_USER is required for submodule checkout}"'
+    - ': "${SUBMODULE_GIT_TOKEN:?SUBMODULE_GIT_TOKEN is required for submodule checkout}"'
+    - gitlab_auth_prefix="${CI_SERVER_PROTOCOL:-https}://${SUBMODULE_GIT_USER}:${SUBMODULE_GIT_TOKEN}@${CI_SERVER_FQDN}/"
+    - git config --global --add "url.${gitlab_auth_prefix}.insteadOf" "https://${CI_SERVER_FQDN}/"
+    - git config --global --add "url.${gitlab_auth_prefix}.insteadOf" "git@${CI_SERVER_FQDN}:"
+    - git config --global --add "url.${gitlab_auth_prefix}.insteadOf" "ssh://git@${CI_SERVER_FQDN}/"
+    - git submodule sync --recursive
+    - git submodule update --init --recursive --force --depth 20 --jobs 4
+    - rustc --version
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+    - when: never
+
+variables:
+  GIT_SUBMODULE_STRATEGY: none
+  GIT_SUBMODULE_UPDATE_FLAGS: "--force --jobs 4"
+  GIT_SUBMODULE_FORCE_HTTPS: "true"
+  UBUNTU24_AMD64_CI_IMAGE: "registry.jihulab.com/discoverrobotics/s2-restricted/data-factory/rollio/ci-build-ubuntu24-amd64:1.0.1"
+  CARGO_HOME: "${CI_PROJECT_DIR}/.cargo-home"
+  CARGO_TARGET_DIR: "${CI_PROJECT_DIR}/target"
+
+.branch_or_tag_rules:
+  tags:
+    - saas-linux-large-amd64
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+pre_commit:
+  stage: precommit
+  extends: .branch_or_tag_rules
+  image:
+    name: "$UBUNTU24_AMD64_CI_IMAGE"
+    entrypoint: [""]
+  script:
+    - scripts/ci-install-build-deps.sh
+    - scripts/ci-apply-pinocchio-patch.sh
+    - pre-commit --version
+    - pre-commit run --all-files --hook-stage pre-push
+
+package_ubuntu24_amd64:
+  stage: package
+  extends: .branch_or_tag_rules
+  image:
+    name: "$UBUNTU24_AMD64_CI_IMAGE"
+    entrypoint: [""]
+  needs:
+    - job: pre_commit
+      artifacts: false
+  script:
+    - rm -rf ci-artifacts
+    - scripts/ci-install-build-deps.sh
+    - scripts/ci-set-release-version.sh
+    - set -a && . ./ci-version.env && set +a
+    - scripts/ci-package-deb.sh
+    - mkdir -p ci-artifacts
+    - cp target/debian/*.deb ci-artifacts/
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - ci-artifacts/*.deb
+
+release_packages:
+  stage: release
+  image: registry.jihulab.com/discoverrobotics/s2-restricted/data-factory/rollio/alpine:3.20
+  tags:
+    - saas-linux-large-amd64
+  needs:
+    - job: pre_commit
+      artifacts: false
+    - job: package_ubuntu24_amd64
+      artifacts: true
+  rules:
+    - if: '$CI_COMMIT_TAG'
+  before_script:
+    - sed -i 's/dl-cdn.alpinelinux.org/mirrors.ustc.edu.cn/g' /etc/apk/repositories
+    - apk update
+    - apk add --no-cache bash curl python3
+  script:
+    - scripts/ci-set-release-version.sh
+    - scripts/ci-publish-gitlab-release.sh

@@ -1,0 +1,31 @@
+[package]
+name = "rollio-device-xrobot"
+version = "0.1.0"
+edition = "2021"
+description = "XRoboToolkit controller leader driver for Rollio teleoperation"
+
+[lib]
+name = "rollio_device_xrobot"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rollio-device-xrobot"
+path = "src/bin/device.rs"
+
+[dependencies]
+rollio-bus = { path = "../../rollio-bus" }
+rollio-types = { path = "../../rollio-types" }
+rollio-build-info = { path = "../../build-info" }
+iceoryx2 = { path = "../../third_party/iceoryx2/iceoryx2" }
+clap = { version = "4", features = ["derive"] }
+libloading = "0.8"
+nalgebra = "0.33"
+serde_json = "1"
+signal-hook = "0.3"
+thiserror = "1"
+toml = { version = "0.8", features = ["parse"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+approx = "0.5"

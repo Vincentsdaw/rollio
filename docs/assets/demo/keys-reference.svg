@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" viewBox="0 0 800 200">
+  <rect width="800" height="200" fill="#11111b"/>
+  <text x="400" y="40" fill="#cdd6f4" font-family="sans-serif" font-size="22" text-anchor="middle">Episode key reference</text>
+  <rect x="80" y="70" width="280" height="90" rx="8" fill="#313244"/>
+  <text x="220" y="105" fill="#a6e3a1" font-family="monospace" font-size="32" text-anchor="middle">s</text>
+  <text x="220" y="140" fill="#bac2de" font-family="sans-serif" font-size="16" text-anchor="middle">Trigger  advance FSM</text>
+  <text x="220" y="158" fill="#6c7086" font-family="sans-serif" font-size="12" text-anchor="middle">Idle’Record’Pending’Keep</text>
+  <rect x="440" y="70" width="280" height="90" rx="8" fill="#313244"/>
+  <text x="580" y="105" fill="#f38ba8" font-family="monospace" font-size="32" text-anchor="middle">x ×2</text>
+  <text x="580" y="140" fill="#bac2de" font-family="sans-serif" font-size="16" text-anchor="middle">Abort  double-tap within 1 s</text>
+  <text x="580" y="158" fill="#6c7086" font-family="sans-serif" font-size="12" text-anchor="middle">Discard current episode</text>
+</svg>

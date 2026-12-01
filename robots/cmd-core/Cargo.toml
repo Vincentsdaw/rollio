@@ -1,0 +1,18 @@
+[package]
+name = "rollio-device-cmd-core"
+version = "1.0.0"
+edition = "2021"
+description = "Shared core for rollio-device-cmd and rollio-device-cmd-native"
+
+[lib]
+name = "rollio_device_cmd_core"
+path = "src/lib.rs"
+
+[dependencies]
+rollio-bus = { path = "../../rollio-bus" }
+rollio-types = { path = "../../rollio-types" }
+iceoryx2 = { path = "../../third_party/iceoryx2/iceoryx2" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+log = "0.4"

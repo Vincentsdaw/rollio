@@ -1,0 +1,25 @@
+[Unit]
+Description=Rollio collect runtime
+# Opt in with: sudo rollio-collect-enable [--start] <config.toml>
+# The helper copies the config to /etc/rollio/config.toml.
+Wants=network-online.target
+After=network-online.target systemd-udev-settle.service time-sync.target
+ConditionPathExists=/etc/rollio/config.toml
+
+[Service]
+Type=simple
+StateDirectory=rollio
+LogsDirectory=rollio
+WorkingDirectory=/var/lib/rollio
+Environment=ROLLIO_STATE_DIR=/var/lib/rollio
+Environment=ROLLIO_LOG_DIR=/var/log/rollio
+EnvironmentFile=-/etc/default/rollio-collect
+ExecStartPre=/bin/sh -c 'command -v chronyc >/dev/null 2>&1 && chronyc waitsync 30 0 0 1 || true'
+ExecStart=/usr/bin/rollio collect --config /etc/rollio/config.toml
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=60s
+TimeoutStopSec=120s
+
+[Install]
+WantedBy=multi-user.target

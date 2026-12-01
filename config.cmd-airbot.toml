@@ -1,0 +1,174 @@
+project_name = "cmd-airbot-teleop"
+mode = "teleop"
+
+[episode]
+format = "lerobot-v2.1"
+fps = 30
+chunk_size = 1000
+
+[controller]
+shutdown_timeout_ms = 3000
+child_poll_interval_ms = 100
+
+[visualizer]
+port = 19090
+
+[storage]
+backend = "local"
+output_path = "./output"
+queue_size = 32
+
+# -----------------------------------------------------------------------------
+# AIRBOT Play + E2 gripper. Runtime resolves its current CAN interface by SN.
+# Replace `id = "PZ..."` with the actual board id reported by
+# `rollio-device-airbot-play probe --json`.
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "airbot_play"
+executable = "rollio-device-airbot-play"
+driver = "airbot-play"
+id = "PZ27C02404000202"
+bus_root = "airbot_play"
+transport = "can"
+end_effector = "e2"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+name = "airbot_play_arm"
+channel_label = "AIRBOT Play Arm"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position", "joint_velocity", "joint_effort", "end_effector_pose"]
+recorded_states = ["joint_position", "joint_velocity", "joint_effort"]
+control_frequency_hz = 250.0
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+[[devices.channels]]
+channel_type = "e2"
+kind = "robot"
+enabled = true
+name = "airbot_play_e2"
+channel_label = "AIRBOT E2"
+mode = "free-drive"
+dof = 1
+publish_states = ["parallel_position", "parallel_velocity", "parallel_effort"]
+recorded_states = ["parallel_position"]
+control_frequency_hz = 250.0
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+# -----------------------------------------------------------------------------
+# V4L2 camera on /dev/video0
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "camera"
+executable = "rollio-device-v4l2"
+driver = "v4l2"
+id = "/dev/video2"
+bus_root = "camera"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+name = "camera"
+channel_label = "Workspace Camera"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 60
+pixel_format = "mjpeg"
+native_pixel_format = "MJPG"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+# -----------------------------------------------------------------------------
+# Cmd device — leader. Subscribes to airbot arm/e2 states and the camera
+# recording packet stream, publishes joint_position commands consumed by the teleop router.
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "policy_cmd"
+executable = "rollio-device-cmd"
+driver = "cmd"
+id = "policy_cmd"
+bus_root = "policy_cmd"
+
+[[devices.channels]]
+channel_type = "joint"
+kind = "robot"
+enabled = true
+name = "policy_cmd"
+channel_label = "Policy Cmd"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = []
+control_frequency_hz = 30.0
+preview_enabled = true
+record_enabled = false
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+[devices.websocket]
+listen = "0.0.0.0:9100"
+max_clients = 4
+
+[[devices.observations]]
+device = "camera"
+channel_type = "color"
+kind = "camera"
+
+[[devices.observations]]
+device = "airbot_play"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+
+[[devices.observations]]
+device = "airbot_play"
+channel_type = "e2"
+kind = "robot_state"
+state_kind = "parallel_position"
+
+# -----------------------------------------------------------------------------
+# Teleop pairing: cmd (joint, leader) → airbot arm (follower).
+# E2 is observed only — no pairing.
+# -----------------------------------------------------------------------------
+[[pairings]]
+leader_device = "policy_cmd"
+leader_channel_type = "joint"
+follower_device = "airbot_play"
+follower_channel_type = "arm"
+mapping = "direct-joint"
+leader_state = "joint_position"
+follower_command = "joint_position"
+joint_index_map = [0, 1, 2, 3, 4, 5]
+joint_scales = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]

@@ -1,0 +1,25 @@
+# PaXini high-speed communication board with two S1610 arrays.
+# Startup blocks for 10 seconds and performs one hardware no-load calibration;
+# keep both tactile surfaces unloaded until the driver starts publishing.
+# module_id is the zero-based module index in registers 0x0010-0x0013.
+# This machine currently reports connected modules 5 and 9.
+name = "paxini"
+driver = "paxini-high-speed"
+id = "/dev/serial/by-id/usb-PaxiniAdapte3_Paxini__Adapter_D72A67755C10-if00"
+bus_root = "paxini"
+
+[[channels]]
+channel_type = "tactile_left"
+kind = "sensor"
+enabled = true
+publish_sensors = ["tactile_point_cloud2"]
+sample_rate_hz = 83.3
+module_id = 5
+
+[[channels]]
+channel_type = "tactile_right"
+kind = "sensor"
+enabled = true
+publish_sensors = ["tactile_point_cloud2"]
+sample_rate_hz = 83.3
+module_id = 9

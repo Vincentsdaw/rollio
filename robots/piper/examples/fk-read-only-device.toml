@@ -1,0 +1,24 @@
+# FK 章节：新版 PiPER (S-V1.6-3+)。仅接收反馈并发布，不使能、不发送目标。
+# 位姿是 base_link -> link6，尚未加入夹爪 TCP 或外部坐标校准。
+driver = "piper"
+id = "can0"
+interface = "can0"
+bus_root = "piper"
+
+[[channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "disabled"
+dof = 6
+publish_states = ["joint_position", "end_effector_pose"]
+control_frequency_hz = 250.0
+
+[[channels]]
+channel_type = "gripper"
+kind = "robot"
+enabled = true
+mode = "disabled"
+dof = 1
+publish_states = ["parallel_position"]
+control_frequency_hz = 250.0

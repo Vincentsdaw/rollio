@@ -1,0 +1,24 @@
+[package]
+name = "rollio-device-cmd-native"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "rollio-device-cmd-native"
+path = "src/bin/device.rs"
+
+[lib]
+name = "rollio_device_cmd_native"
+path = "src/lib.rs"
+
+[dependencies]
+rollio-bus = { path = "../../rollio-bus" }
+rollio-types = { path = "../../rollio-types" }
+rollio-device-cmd-core = { path = "../cmd-core" }
+iceoryx2 = { path = "../../third_party/iceoryx2/iceoryx2" }
+rollio-build-info = { path = "../../build-info" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+signal-hook = "0.3"

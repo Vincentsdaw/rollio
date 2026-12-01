@@ -1,0 +1,23 @@
+[package]
+name = "rollio-device-airbot-play"
+version = "1.0.1"
+edition = "2021"
+
+[[bin]]
+name = "rollio-device-airbot-play"
+path = "src/bin/device.rs"
+
+[dependencies]
+airbot_play_rust = { path = "../../third_party/airbot-play-rust", default-features = false }
+rollio-build-info = { path = "../../build-info" }
+clap = { version = "4", features = ["derive"] }
+iceoryx2 = { path = "../../third_party/iceoryx2/iceoryx2" }
+rollio-bus = { path = "../../rollio-bus" }
+rollio-device-cmd-core = { path = "../cmd-core" }
+rollio-types = { path = "../../rollio-types" }
+serde_json = "1"
+signal-hook = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+toml = { version = "0.8", features = ["parse", "display"] }

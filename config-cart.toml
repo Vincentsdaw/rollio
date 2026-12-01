@@ -1,0 +1,281 @@
+# cmd + cora cameras + AIRBOT Play (G2T follower) — cartesian teleop
+#
+# Same hardware stack as config/cmd-cora-airbot-g2t.toml, but the policy
+# publishes end-effector pose targets (7 values: x,y,z,qx,qy,qz,qw) instead
+# of joint positions. The teleop router forwards them as end_pose commands
+# and AIRBOT resolves IK on the follower side.
+#
+# Run:
+#   cargo run -p rollio -- collect --config config/cmd-cora-airbot-g2t-cartesian.toml
+# Policy client:
+#   uv run robots/policy-client/examples/policy_client_obs.py \
+#     --transport websocket --url ws://localhost:9100
+
+project_name = "cmd-cora-airbot-g2t-cartesian"
+mode = "teleop"
+
+[episode]
+format = "lerobot-v2.1"
+fps = 30
+chunk_size = 1000
+
+[controller]
+shutdown_timeout_ms = 3000
+child_poll_interval_ms = 100
+
+[visualizer]
+port = 19090
+
+[storage]
+backend = "local"
+output_path = "./output"
+queue_size = 32
+
+# -----------------------------------------------------------------------------
+# Cora cameras — left eye H.264 only is recorded/previewed.
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "coracam_head"
+driver = "camera-cora"
+id = "cora-head"
+bus_root = "coracam_head"
+dds_domain_id = 0
+
+[[devices.channels]]
+channel_type = "left_raw"
+kind = "camera"
+enabled = true
+preview_enabled = false
+record_enabled = false
+profile = { width = 640, height = 480, fps = 25, pixel_format = "bgr24" }
+
+[[devices.channels]]
+channel_type = "right_raw"
+kind = "camera"
+enabled = true
+preview_enabled = false
+record_enabled = false
+profile = { width = 640, height = 480, fps = 25, pixel_format = "bgr24" }
+
+[[devices.channels]]
+channel_type = "left_h264"
+kind = "camera"
+enabled = true
+preview_enabled = true
+record_enabled = true
+profile = { width = 640, height = 480, fps = 25, pixel_format = "h264-annex-b" }
+
+[[devices.channels]]
+channel_type = "right_h264"
+kind = "camera"
+enabled = true
+preview_enabled = false
+record_enabled = false
+profile = { width = 640, height = 480, fps = 25, pixel_format = "h264-annex-b" }
+
+[[devices]]
+name = "coracam_left_wrist"
+driver = "camera-cora"
+id = "cora-lefthand"
+bus_root = "coracam_left_wrist"
+dds_domain_id = 0
+
+[[devices.channels]]
+channel_type = "left_raw"
+kind = "camera"
+enabled = true
+preview_enabled = false
+record_enabled = false
+profile = { width = 640, height = 480, fps = 25, pixel_format = "bgr24" }
+
+[[devices.channels]]
+channel_type = "right_raw"
+kind = "camera"
+enabled = true
+preview_enabled = false
+record_enabled = false
+profile = { width = 640, height = 480, fps = 25, pixel_format = "bgr24" }
+
+[[devices.channels]]
+channel_type = "left_h264"
+kind = "camera"
+enabled = true
+preview_enabled = true
+record_enabled = true
+profile = { width = 640, height = 480, fps = 25, pixel_format = "h264-annex-b" }
+
+[[devices.channels]]
+channel_type = "right_h264"
+kind = "camera"
+enabled = true
+preview_enabled = false
+record_enabled = false
+profile = { width = 640, height = 480, fps = 25, pixel_format = "h264-annex-b" }
+
+# -----------------------------------------------------------------------------
+# AIRBOT Play + G2T on CAN — follower
+# Replace id with: rollio-device-airbot-play probe --json
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "airbot_play"
+executable = "rollio-device-airbot-play"
+driver = "airbot-play"
+id = "PZ51C02521000594"
+bus_root = "airbot_play"
+transport = "can"
+end_effector = "g2t"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+name = "airbot_play_arm"
+channel_label = "AIRBOT Play Arm"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position", "joint_velocity", "joint_effort", "end_effector_pose"]
+recorded_states = ["joint_position", "joint_velocity", "joint_effort"]
+control_frequency_hz = 250.0
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+[[devices.channels]]
+channel_type = "g2t"
+kind = "robot"
+enabled = true
+name = "airbot_g2t"
+channel_label = "G2T Gripper"
+mode = "command-following"
+dof = 1
+publish_states = ["parallel_position", "parallel_velocity", "parallel_effort"]
+recorded_states = ["parallel_position"]
+control_frequency_hz = 250.0
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = [480.0]
+parallel_pvt_current_threshold = [10.0]
+parallel_mit_kp = [0.8]
+parallel_mit_kd = [0.05]
+
+# -----------------------------------------------------------------------------
+# Cmd device — cartesian leader (WebSocket policy interface)
+# The robot channel itself is an end-effector-pose (cartesian) channel:
+# channel_type = "endpose" so the hello manifest advertises a cartesian
+# channel category and the policy generates end_effector_pose actions.
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "policy_cmd"
+executable = "rollio-device-cmd"
+driver = "cmd"
+id = "policy_cmd"
+bus_root = "policy_cmd"
+
+[[devices.channels]]
+channel_type = "endpose"
+kind = "robot"
+enabled = true
+name = "policy_cmd"
+channel_label = "Policy Cmd EE Pose"
+mode = "command-following"
+dof = 6
+publish_states = ["end_effector_pose"]
+recorded_states = []
+control_frequency_hz = 30.0
+preview_enabled = true
+record_enabled = false
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+# Second leader channel: dof=1 gripper. The policy publishes parallel_position
+# targets on this channel; the teleop router forwards them to the AIRBOT G2T.
+[[devices.channels]]
+channel_type = "g2t"
+kind = "robot"
+enabled = true
+name = "policy_cmd_g2t"
+channel_label = "Policy Cmd G2T"
+mode = "command-following"
+dof = 1
+publish_states = ["parallel_position"]
+recorded_states = []
+control_frequency_hz = 30.0
+preview_enabled = true
+record_enabled = false
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+
+[devices.websocket]
+listen = "0.0.0.0:9100"
+max_clients = 4
+
+[[devices.observations]]
+device = "coracam_head"
+channel_type = "left_h264"
+kind = "camera"
+
+[[devices.observations]]
+device = "coracam_left_wrist"
+channel_type = "left_h264"
+kind = "camera"
+
+[[devices.observations]]
+device = "airbot_play"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+
+[[devices.observations]]
+device = "airbot_play"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "end_effector_pose"
+
+[[devices.observations]]
+device = "airbot_play"
+channel_type = "g2t"
+kind = "robot_state"
+state_kind = "parallel_position"
+
+# -----------------------------------------------------------------------------
+# Teleop: cmd (cartesian leader) → AIRBOT arm (follower)
+# -----------------------------------------------------------------------------
+[[pairings]]
+leader_device = "policy_cmd"
+leader_channel_type = "endpose"
+follower_device = "airbot_play"
+follower_channel_type = "arm"
+mapping = "cartesian"
+leader_state = "end_effector_pose"
+follower_command = "end_pose"
+
+# Gripper: policy g2t (parallel_position) → AIRBOT G2T. dof=1 on both sides;
+# joint_scales[0] is the leader→follower position ratio.
+[[pairings]]
+leader_device = "policy_cmd"
+leader_channel_type = "g2t"
+follower_device = "airbot_play"
+follower_channel_type = "g2t"
+mapping = "parallel"
+leader_state = "parallel_position"
+follower_command = "parallel_position"
+joint_index_map = []
+joint_scales = [1.0]

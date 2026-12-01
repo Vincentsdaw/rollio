@@ -1,0 +1,5 @@
+# GitLab cargo cache fingerprint (key files: Cargo.lock + this file). Bump
+# native-patches when vendored patch files change; bump the deb line on cora-sdk
+# updates.
+cora-sdk_1.3.1_20260731145037_arm64.deb
+native-patches=20260716-airbot-static

@@ -1,0 +1,57 @@
+# Example config for rollio-device-cmd perf testing.
+# Run with: rollio-device-cmd run --config robots/cmd/example/perf-config.toml
+
+name = "policy_cmd"
+driver = "cmd"
+id = "virtual_0"
+bus_root = "policy"
+
+[[channels]]
+channel_type = "left_arm"
+kind = "robot"
+enabled = true
+dof = 7
+mode = "command-following"
+publish_states = ["joint_position"]
+recorded_states = []
+
+[[channels]]
+channel_type = "right_arm"
+kind = "robot"
+enabled = true
+dof = 7
+mode = "command-following"
+publish_states = ["joint_position"]
+recorded_states = []
+
+[websocket]
+listen = "0.0.0.0:9100"
+max_clients = 4
+
+# Observation sources — these must match running publishers on the bus.
+# For perf testing, use rollio-device-pseudo or rollio-test-publisher.
+[[observations]]
+device = "front_cam"
+channel_type = "color"
+kind = "camera"
+bus_root = "front_cam"
+
+[[observations]]
+device = "wrist_cam"
+channel_type = "color"
+kind = "camera"
+bus_root = "wrist_cam"
+
+[[observations]]
+device = "left_arm"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+bus_root = "left_arm"
+
+[[observations]]
+device = "right_arm"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+bus_root = "right_arm"

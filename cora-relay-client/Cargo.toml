@@ -1,0 +1,12 @@
+[package]
+name = "cora-relay-client"
+version = "0.1.0"
+edition = "2021"
+description = "Shared client for the rollio cora bridge: list/relay RPC + raw-CDR relay subscriber."
+
+[dependencies]
+rollio-bus = { path = "../rollio-bus" }
+rollio-types = { path = "../rollio-types" }
+iceoryx2 = { path = "../third_party/iceoryx2/iceoryx2" }
+tracing = "0.1"
+thiserror = "2"

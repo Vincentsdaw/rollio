@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+  <rect width="800" height="450" fill="#1e1e2e"/>
+  <text x="400" y="180" fill="#cdd6f4" font-family="sans-serif" font-size="28" text-anchor="middle">Demo: rollio collect running</text>
+  <text x="400" y="230" fill="#a6e3a1" font-family="monospace" font-size="16" text-anchor="middle">2 camera previews + leader/follower joint bars</text>
+  <text x="400" y="280" fill="#f9e2af" font-family="monospace" font-size="20" text-anchor="middle">Leader arm: sine motion (free-drive)</text>
+  <text x="400" y="320" fill="#89b4fa" font-family="monospace" font-size="20" text-anchor="middle">Follower mirrors leader via teleop router</text>
+</svg>

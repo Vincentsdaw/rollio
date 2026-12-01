@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Thin clang++ wrapper, see aarch64-linux-gnu-clang for rationale.
+args=()
+skip_next=0
+for arg in "$@"; do
+  if [[ "$skip_next" == 1 ]]; then
+    skip_next=0
+    continue
+  fi
+  case "$arg" in
+    --target=*|-target=*)
+      continue
+      ;;
+    --target|-target)
+      skip_next=1
+      continue
+      ;;
+  esac
+  args+=("$arg")
+done
+
+# Opt-in external arm64 rootfs (e.g. the jammy/X5 sysroot). When set, link/compile
+# against it instead of the host's auto-discovered multiarch tree.
+sysroot_args=()
+if [[ -n "${ROLLIO_ARM64_SYSROOT:-}" ]]; then
+  sysroot_args+=("--sysroot=${ROLLIO_ARM64_SYSROOT}")
+  # Pin clang to the sysroot's own gcc install (crt + libgcc + the matching
+  # libstdc++/glibc) instead of auto-detecting the host's newer cross-gcc. The
+  # host gcc-13 drags in glibc 2.39 headers that redirect e.g. strtol ->
+  # __isoc23_strtol, a symbol the target's glibc 2.35 lacks, breaking the link.
+  for gcc_dir in "${ROLLIO_ARM64_SYSROOT}"/usr/lib/gcc/aarch64-linux-gnu/*/; do
+    if [[ -e "${gcc_dir}crtbegin.o" ]]; then
+      sysroot_args+=("--gcc-install-dir=${gcc_dir%/}")
+    fi
+  done
+fi
+
+exec /usr/bin/clang++ --target=aarch64-linux-gnu "${sysroot_args[@]}" "${args[@]}"

@@ -1,0 +1,69 @@
+{
+  "outcome": "failed",
+  "outcome_scope": "joint controller; Cartesian arrival is evaluated separately",
+  "interface": "can0",
+  "firmware": "S-V1.9-0",
+  "trajectory": {
+    "start_rad": [
+      -0.07005751617505239,
+      0.008604473212332044,
+      -0.010838494654884786,
+      0.023125612588924867,
+      0.45444883063428354,
+      0.03331833542057175
+    ],
+    "target_rad": [
+      -0.07005751617505239,
+      0.008604473212332044,
+      -0.010838494654884786,
+      0.023125612588924867,
+      0.45444883063428354,
+      0.12058479802028822
+    ],
+    "delta_deg": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      5.0
+    ],
+    "duration_s": 3.0,
+    "peak_target_velocity_rad_s": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0545415391248228
+    ],
+    "peak_target_acceleration_rad_s2": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0559814618590808
+    ]
+  },
+  "controller": "js",
+  "requested_mode_parameters": {
+    "ctrl_mode": 1,
+    "move_mode": 1,
+    "move_spd_rate_ctrl": 10,
+    "is_mit_mode": 173
+  },
+  "mode_flag_feedback_verified": false,
+  "mode_feedback_scope": "CAN/MOVE J status only; is_mit_mode is not reported",
+  "target_host_hz": 200,
+  "achieved_host_hz": null,
+  "send_calls": 0,
+  "observed_span_s": 0.0,
+  "max_send_interval_s": 0.0,
+  "missed_deadline_slots": 0,
+  "max_tracking_error_rad": 0.0,
+  "retained_samples": 0,
+  "dropped_samples": 0,
+  "measurement": "following-loop send calls, excluding takeover/exit hold; feedback read before send; no CAN acknowledgement",
+  "samples": []
+}

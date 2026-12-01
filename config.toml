@@ -1,0 +1,122 @@
+project_name = "default"
+mode = "teleop"
+pairings = []
+
+[episode]
+format = "mcap"
+fps = 30
+chunk_size = 1000
+
+[[devices]]
+name = "camera"
+executable = "rollio-device-v4l2"
+driver = "v4l2"
+id = "/dev/video0"
+bus_root = "camera"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+name = "camera"
+channel_label = "V4L2 Camera"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.profile]
+width = 1920
+height = 1080
+fps = 30
+pixel_format = "mjpeg"
+native_pixel_format = "MJPG"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_2"
+executable = "rollio-device-v4l2"
+driver = "v4l2"
+id = "/dev/video2"
+bus_root = "camera_2"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+name = "camera_2"
+channel_label = "V4L2 Camera"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.profile]
+width = 1280
+height = 1024
+fps = 200
+pixel_format = "mjpeg"
+native_pixel_format = "MJPG"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[assembler]
+missing_eos_timeout_ms = 30000
+staging_dir = "/dev/shm/rollio"
+staging_slots = 4
+
+[storage]
+backend = "local"
+output_path = "./output"
+queue_size = 32
+spill_dir = "/var/lib/rollio/upload-spool"
+
+[monitor]
+metrics_frequency_hz = 1.0
+
+[monitor.thresholds]
+
+[controller]
+shutdown_timeout_ms = 30000
+child_poll_interval_ms = 100
+
+[visualizer]
+port = 19090
+
+[ui]
+app_mode = "collect"
+http_host = "0.0.0.0"
+http_port = 3000
+trigger_key = "s"
+abort_key = "x"
+
+[runtime]
+advanced_pipeline_logs = false
+
+[clapper]
+enabled = true
+cora_participant_name = "rollio_clapper"
+cora_use_shared_memory = true
+cora_use_udp = true
+cora_callback_threads = 2
+cora_qos = "reliable"
+topics = [
+    "/robot/button/left_gripper",
+    "/robot/button/right_gripper",
+]
+double_click_window_ms = 500

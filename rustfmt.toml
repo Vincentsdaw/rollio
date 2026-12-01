@@ -1,0 +1,2 @@
+# Vendored trees follow their own formatting; do not block CI on submodule drift.
+ignore = ["third_party", "external"]

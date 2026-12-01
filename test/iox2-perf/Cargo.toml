@@ -1,0 +1,18 @@
+[package]
+name = "iox2-perf"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "iox2-perf-publisher"
+path = "src/publisher.rs"
+
+[[bin]]
+name = "iox2-perf-subscriber"
+path = "src/subscriber.rs"
+
+[dependencies]
+iceoryx2 = { version = "0.9.1", path = "../../third_party/iceoryx2/iceoryx2" }
+rollio-bus = { path = "../../rollio-bus" }
+rollio-types = { path = "../../rollio-types" }
+clap = { version = "4", features = ["derive"] }

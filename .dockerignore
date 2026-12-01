@@ -1,0 +1,9 @@
+# The unified Dockerfile installs the builder image only; the checkout is
+# mounted at `docker run` time (or cloned inside CI), so the build context stays
+# minimal. Allowlist just the Dockerfile + the bundled (offline) x64 Node
+# runtime that the image extracts (mirror downloads of Node are flaky).
+*
+!Dockerfile
+!prebuilt
+prebuilt/*
+!prebuilt/node-*-linux-x64.tar.xz

@@ -1,0 +1,61 @@
+# AIRBOT Replay leader -> AGX Nero follower through Cartesian pose.
+# Replace the example Replay serial and Nero SocketCAN interface.
+
+project_name = "airbot-replay-to-nero"
+mode = "teleop"
+
+[episode]
+format = "mcap"
+fps = 30
+chunk_size = 1000
+
+[visualizer]
+port = 19090
+
+[[devices]]
+name = "replay"
+driver = "airbot-replay"
+id = "PB11C02532000180"
+bus_root = "replay"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "free-drive"
+dof = 6
+publish_states = ["end_effector_pose"]
+recorded_states = ["end_effector_pose"]
+control_frequency_hz = 250.0
+
+[[devices]]
+name = "nero"
+driver = "agx-nero"
+id = "can1"
+bus_root = "nero"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "command-following"
+dof = 7
+publish_states = ["joint_position", "end_effector_pose"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+
+[[pairings]]
+leader_device = "replay"
+leader_channel_type = "arm"
+follower_device = "nero"
+follower_channel_type = "arm"
+mapping = "cartesian"
+leader_state = "end_effector_pose"
+follower_command = "end_pose"
+cartesian_base_transform = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+cartesian_position_scales = [1.0, 1.0, 1.0]
+ruckig_smoothing_enabled = true
+
+[storage]
+backend = "local"
+output_path = "./output"

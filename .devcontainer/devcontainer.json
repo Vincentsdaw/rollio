@@ -1,0 +1,58 @@
+{
+  // Rollio devcontainer. Shares the SAME image as GitLab CI (see CI_IMAGE in
+  // ../.gitlab-ci.yml), so the dev environment is byte-identical to CI.
+  //
+  // Pulling the published image requires a one-time login:
+  //   docker login registry.jihulab.com
+  //
+  // No registry access? Comment out "image" and uncomment "build" below to
+  // build the same toolchain image locally from ../Dockerfile.
+  "name": "rollio",
+  // "image": "registry.jihulab.com/discoverrobotics/s2-restricted/data-factory/rollio/ci-build:2.0.2",
+  "build": { "dockerfile": "../Dockerfile", "context": ".." },
+
+  // Image ships `user` (UID 1000); remap to the host UID so bind mounts stay owned correctly.
+  "remoteUser": "user",
+  "containerUser": "user",
+  "updateRemoteUserUID": true,
+
+  // Give the devcontainer direct access to host devices such as cameras under /dev.
+  "runArgs": ["--privileged"],
+
+  // Reuse host SSH keys, git identity, and Codex CLI (config + auth + binary).
+  // Mount ~/.codex, not ~/.local/bin/codex: the latter is a symlink with absolute
+  // host paths that break inside the container.
+  "mounts": [
+    "source=${localEnv:HOME}/.ssh,target=/home/user/.ssh,type=bind,consistency=cached",
+    "source=${localEnv:HOME}/.gitconfig,target=/home/user/.gitconfig,type=bind,consistency=cached",
+    "source=${localEnv:HOME}/.codex,target=/home/user/.codex,type=bind,consistency=cached"
+  ],
+
+  // Submodules are required for a full build; deps are already baked into the
+  // image, so no `build.py deps` is needed.
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  // Dockerfile sets HOME=/tmp for stateless CI jobs; override for interactive dev.
+  "containerEnv": {
+    "HOME": "/home/user",
+    "RUSTUP_HOME": "/usr/local/rustup",
+    "CARGO_HOME": "/usr/local/cargo"
+  },
+
+  "remoteEnv": {
+    "HOME": "/home/user",
+    "PATH": "/home/user/.local/bin:${containerEnv:PATH}"
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "llvm-vs-code-extensions.vscode-clangd",
+        "tamasfe.even-better-toml"
+      ]
+    }
+  }
+}

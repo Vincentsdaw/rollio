@@ -1,0 +1,18 @@
+[package]
+name = "rollio-episode-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Manual CLI for the iceoryx2 episode control bus: publish EpisodeCommand (Trigger/Abort) and watch EpisodeStatus."
+
+[[bin]]
+name = "rollio-episode-cli"
+path = "src/main.rs"
+
+[dependencies]
+rollio-bus = { path = "../../rollio-bus" }
+rollio-types = { path = "../../rollio-types" }
+iceoryx2 = { path = "../../third_party/iceoryx2/iceoryx2" }
+rollio-build-info = { path = "../../build-info" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+signal-hook = "0.3"

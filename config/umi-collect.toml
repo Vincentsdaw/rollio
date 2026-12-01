@@ -1,0 +1,933 @@
+project_name = "umi"
+mode = "teleop"
+pairings = []
+
+[episode]
+format = "mcap"
+fps = 30
+chunk_size = 1000
+
+[[devices]]
+name = "coracam_head"
+executable = "rollio-device-camera-cora"
+driver = "camera-cora"
+id = "cora-head"
+bus_root = "coracam_head"
+
+[[devices.channels]]
+channel_type = "left_h264"
+kind = "camera"
+enabled = true
+name = "left_h264"
+channel_label = "Left Eye H264"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/head/left/video_encoded"
+enabled_default = true
+preview_default = true
+record_default = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+native_pixel_format = "h264-annex-b"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "left_raw"
+kind = "camera"
+enabled = false
+name = "left_raw"
+channel_label = "Left Eye Raw"
+publish_states = []
+recorded_states = []
+preview_enabled = false
+record_enabled = false
+cora_topic = "/robot/camera/head/left/image"
+enabled_default = false
+preview_default = false
+record_default = false
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "nv12"
+native_pixel_format = "nv12"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "right_h264"
+kind = "camera"
+enabled = true
+name = "right_h264"
+channel_label = "Right Eye H264"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/head/right/video_encoded"
+enabled_default = true
+preview_default = true
+record_default = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+native_pixel_format = "h264-annex-b"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "right_raw"
+kind = "camera"
+enabled = false
+name = "right_raw"
+channel_label = "Right Eye Raw"
+publish_states = []
+recorded_states = []
+preview_enabled = false
+record_enabled = false
+cora_topic = "/robot/camera/head/right/image"
+enabled_default = false
+preview_default = false
+record_default = false
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "nv12"
+native_pixel_format = "nv12"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "coracam_lefthand"
+executable = "rollio-device-camera-cora"
+driver = "camera-cora"
+id = "cora-lefthand"
+bus_root = "coracam_lefthand"
+
+[[devices.channels]]
+channel_type = "left_h264"
+kind = "camera"
+enabled = true
+name = "left_h264_2"
+channel_label = "Left Eye H264"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/left_wrist/left/video_encoded"
+enabled_default = true
+preview_default = true
+record_default = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+native_pixel_format = "h264-annex-b"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "left_raw"
+kind = "camera"
+enabled = false
+name = "left_raw_2"
+channel_label = "Left Eye Raw"
+publish_states = []
+recorded_states = []
+preview_enabled = false
+record_enabled = false
+cora_topic = "/robot/camera/left_wrist/left/image"
+enabled_default = false
+preview_default = false
+record_default = false
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "nv12"
+native_pixel_format = "nv12"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "right_h264"
+kind = "camera"
+enabled = true
+name = "right_h264_2"
+channel_label = "Right Eye H264"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/left_wrist/right/video_encoded"
+enabled_default = true
+preview_default = true
+record_default = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+native_pixel_format = "h264-annex-b"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "right_raw"
+kind = "camera"
+enabled = false
+name = "right_raw_2"
+channel_label = "Right Eye Raw"
+publish_states = []
+recorded_states = []
+preview_enabled = false
+record_enabled = false
+cora_topic = "/robot/camera/left_wrist/right/image"
+enabled_default = false
+preview_default = false
+record_default = false
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "nv12"
+native_pixel_format = "nv12"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "coracam_righthand"
+executable = "rollio-device-camera-cora"
+driver = "camera-cora"
+id = "cora-righthand"
+bus_root = "coracam_righthand"
+
+[[devices.channels]]
+channel_type = "left_h264"
+kind = "camera"
+enabled = true
+name = "left_h264_3"
+channel_label = "Left Eye H264"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/right_wrist/left/video_encoded"
+enabled_default = true
+preview_default = true
+record_default = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+native_pixel_format = "h264-annex-b"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "left_raw"
+kind = "camera"
+enabled = false
+name = "left_raw_3"
+channel_label = "Left Eye Raw"
+publish_states = []
+recorded_states = []
+preview_enabled = false
+record_enabled = false
+cora_topic = "/robot/camera/right_wrist/left/image"
+enabled_default = false
+preview_default = false
+record_default = false
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "nv12"
+native_pixel_format = "nv12"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "right_h264"
+kind = "camera"
+enabled = true
+name = "right_h264_3"
+channel_label = "Right Eye H264"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/right_wrist/right/video_encoded"
+enabled_default = true
+preview_default = true
+record_default = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+native_pixel_format = "h264-annex-b"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices.channels]]
+channel_type = "right_raw"
+kind = "camera"
+enabled = false
+name = "right_raw_3"
+channel_label = "Right Eye Raw"
+publish_states = []
+recorded_states = []
+preview_enabled = false
+record_enabled = false
+cora_topic = "/robot/camera/right_wrist/right/image"
+enabled_default = false
+preview_default = false
+record_default = false
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "nv12"
+native_pixel_format = "nv12"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "imu_head"
+executable = "rollio-device-imu-cora"
+driver = "imu-cora"
+id = "robot__imu__head__data"
+bus_root = "imu_head"
+
+[[devices.channels]]
+channel_type = "imu"
+kind = "sensor"
+enabled = true
+name = "imu_head"
+channel_label = "Cora IMU (accel + gyro)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["imu_accel_gyro"]
+cora_topic = "/robot/imu/head/data"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "imu_left_wrist"
+executable = "rollio-device-imu-cora"
+driver = "imu-cora"
+id = "robot__imu__left_wrist__data"
+bus_root = "imu_left_wrist"
+
+[[devices.channels]]
+channel_type = "imu"
+kind = "sensor"
+enabled = true
+name = "imu_left_wrist"
+channel_label = "Cora IMU (accel + gyro)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["imu_accel_gyro"]
+cora_topic = "/robot/imu/left_wrist/data"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "imu_right_wrist"
+executable = "rollio-device-imu-cora"
+driver = "imu-cora"
+id = "robot__imu__right_wrist__data"
+bus_root = "imu_right_wrist"
+
+[[devices.channels]]
+channel_type = "imu"
+kind = "sensor"
+enabled = true
+name = "imu_right_wrist"
+channel_label = "Cora IMU (accel + gyro)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["imu_accel_gyro"]
+cora_topic = "/robot/imu/right_wrist/data"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "tactile_left_gripper_finger0"
+executable = "rollio-device-tactile-cora"
+driver = "tactile-cora"
+id = "robot__tactile__left_gripper__finger0__points"
+bus_root = "tactile_left_gripper_finger0"
+
+[[devices.channels]]
+channel_type = "tactile"
+kind = "sensor"
+enabled = true
+name = "tactile_left_gripper_finger0"
+channel_label = "Cora PointCloud2 (tactile)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["tactile_point_cloud2"]
+cora_topic = "/robot/tactile/left_gripper/finger0/points"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "tactile_left_gripper_finger1"
+executable = "rollio-device-tactile-cora"
+driver = "tactile-cora"
+id = "robot__tactile__left_gripper__finger1__points"
+bus_root = "tactile_left_gripper_finger1"
+
+[[devices.channels]]
+channel_type = "tactile"
+kind = "sensor"
+enabled = true
+name = "tactile_left_gripper_finger1"
+channel_label = "Cora PointCloud2 (tactile)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["tactile_point_cloud2"]
+cora_topic = "/robot/tactile/left_gripper/finger1/points"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "tactile_right_gripper_finger0"
+executable = "rollio-device-tactile-cora"
+driver = "tactile-cora"
+id = "robot__tactile__right_gripper__finger0__points"
+bus_root = "tactile_right_gripper_finger0"
+
+[[devices.channels]]
+channel_type = "tactile"
+kind = "sensor"
+enabled = true
+name = "tactile_right_gripper_finger0"
+channel_label = "Cora PointCloud2 (tactile)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["tactile_point_cloud2"]
+cora_topic = "/robot/tactile/right_gripper/finger0/points"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "tactile_right_gripper_finger1"
+executable = "rollio-device-tactile-cora"
+driver = "tactile-cora"
+id = "robot__tactile__right_gripper__finger1__points"
+bus_root = "tactile_right_gripper_finger1"
+
+[[devices.channels]]
+channel_type = "tactile"
+kind = "sensor"
+enabled = true
+name = "tactile_right_gripper_finger1"
+channel_label = "Cora PointCloud2 (tactile)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+publish_sensors = ["tactile_point_cloud2"]
+cora_topic = "/robot/tactile/right_gripper/finger1/points"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "left_gripper"
+executable = "rollio-device-gripper-cora"
+driver = "gripper-cora"
+id = "robot__left_gripper__joint_state"
+bus_root = "left_gripper"
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+enabled = true
+name = "left_gripper"
+channel_label = "Cora JointState gripper (dof=1)"
+mode = "free-drive"
+dof = 1
+publish_states = ["joint_position"]
+recorded_states = ["joint_position"]
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/left_gripper/joint_state"
+joint_name = "encoder_left"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "right_gripper"
+executable = "rollio-device-gripper-cora"
+driver = "gripper-cora"
+id = "robot__right_gripper__joint_state"
+bus_root = "right_gripper"
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+enabled = true
+name = "right_gripper"
+channel_label = "Cora JointState gripper (dof=1)"
+mode = "free-drive"
+dof = 1
+publish_states = ["joint_position"]
+recorded_states = ["joint_position"]
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/right_gripper/joint_state"
+joint_name = "encoder_right"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "left_gripper_button"
+executable = "rollio-device-button-cora"
+driver = "button-cora"
+id = "robot__button__left_gripper"
+bus_root = "left_gripper_button"
+
+[[devices.channels]]
+channel_type = "button"
+kind = "sensor"
+enabled = true
+name = "left_gripper_button"
+channel_label = "Cora button (episode trigger)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/button/left_gripper"
+role = "episode"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "right_gripper_button"
+executable = "rollio-device-button-cora"
+driver = "button-cora"
+id = "robot__button__right_gripper"
+bus_root = "right_gripper_button"
+
+[[devices.channels]]
+channel_type = "button"
+kind = "sensor"
+enabled = true
+name = "right_gripper_button"
+channel_label = "Cora button (episode trigger)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/button/right_gripper"
+role = "episode"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_head_left_camera_info"
+executable = "rollio-device-metadata-cora"
+driver = "metadata-cora"
+id = "robot__camera__head__left__camera_info"
+bus_root = "camera_head_left_camera_info"
+
+[[devices.channels]]
+channel_type = "metadata"
+kind = "sensor"
+enabled = true
+name = "camera_head_left_camera_info"
+channel_label = "Cora recording metadata (camera_info | tf_static)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/head/left/camera_info"
+role = "metadata"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_head_right_camera_info"
+executable = "rollio-device-metadata-cora"
+driver = "metadata-cora"
+id = "robot__camera__head__right__camera_info"
+bus_root = "camera_head_right_camera_info"
+
+[[devices.channels]]
+channel_type = "metadata"
+kind = "sensor"
+enabled = true
+name = "camera_head_right_camera_info"
+channel_label = "Cora recording metadata (camera_info | tf_static)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/head/right/camera_info"
+role = "metadata"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_left_wrist_left_camera_info"
+executable = "rollio-device-metadata-cora"
+driver = "metadata-cora"
+id = "robot__camera__left_wrist__left__camera_info"
+bus_root = "camera_left_wrist_left_camera_info"
+
+[[devices.channels]]
+channel_type = "metadata"
+kind = "sensor"
+enabled = true
+name = "camera_left_wrist_left_camera_info"
+channel_label = "Cora recording metadata (camera_info | tf_static)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/left_wrist/left/camera_info"
+role = "metadata"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_left_wrist_right_camera_info"
+executable = "rollio-device-metadata-cora"
+driver = "metadata-cora"
+id = "robot__camera__left_wrist__right__camera_info"
+bus_root = "camera_left_wrist_right_camera_info"
+
+[[devices.channels]]
+channel_type = "metadata"
+kind = "sensor"
+enabled = true
+name = "camera_left_wrist_right_camera_info"
+channel_label = "Cora recording metadata (camera_info | tf_static)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/left_wrist/right/camera_info"
+role = "metadata"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_right_wrist_left_camera_info"
+executable = "rollio-device-metadata-cora"
+driver = "metadata-cora"
+id = "robot__camera__right_wrist__left__camera_info"
+bus_root = "camera_right_wrist_left_camera_info"
+
+[[devices.channels]]
+channel_type = "metadata"
+kind = "sensor"
+enabled = true
+name = "camera_right_wrist_left_camera_info"
+channel_label = "Cora recording metadata (camera_info | tf_static)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/right_wrist/left/camera_info"
+role = "metadata"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[[devices]]
+name = "camera_right_wrist_right_camera_info"
+executable = "rollio-device-metadata-cora"
+driver = "metadata-cora"
+id = "robot__camera__right_wrist__right__camera_info"
+bus_root = "camera_right_wrist_right_camera_info"
+
+[[devices.channels]]
+channel_type = "metadata"
+kind = "sensor"
+enabled = true
+name = "camera_right_wrist_right_camera_info"
+channel_label = "Cora recording metadata (camera_info | tf_static)"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+cora_topic = "/robot/camera/right_wrist/right/camera_info"
+role = "metadata"
+
+[devices.channels.command_defaults]
+joint_mit_kp = []
+joint_mit_kd = []
+parallel_mit_kp = []
+parallel_mit_kd = []
+parallel_control_mode = "pvt"
+parallel_pvt_velocity = []
+parallel_pvt_current_threshold = []
+
+[assembler]
+missing_eos_timeout_ms = 30000
+staging_dir = "/dev/shm/rollio"
+staging_slots = 4
+
+[storage]
+backend = "dataloop"
+output_path = "./output"
+endpoint = "http://172.100.10.92/"
+queue_size = 32
+dataloop_project_id = "201"
+spill_dir = "/var/lib/rollio/upload-spool"
+
+[monitor]
+metrics_frequency_hz = 1.0
+
+[monitor.thresholds]
+
+[controller]
+shutdown_timeout_ms = 30000
+child_poll_interval_ms = 100
+
+[visualizer]
+port = 19090
+
+[ui]
+app_mode = "collect"
+http_host = "0.0.0.0"
+http_port = 3000
+trigger_key = "s"
+abort_key = "x"
+
+[runtime]
+advanced_pipeline_logs = false

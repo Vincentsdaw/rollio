@@ -1,0 +1,6 @@
+[submodule "cmake"]
+	path = cmake
+	url = git@jihulab.com:discoverrobotics/s2-restricted/data-factory/third_party/jrl-cmakemodules.git
+[submodule "models/example-robot-data"]
+	path = models/example-robot-data
+	url = git@jihulab.com:discoverrobotics/s2-restricted/data-factory/third_party/example-robot-data.git
