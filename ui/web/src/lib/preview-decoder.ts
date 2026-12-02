@@ -104,6 +104,11 @@ const MAX_PENDING_SOURCE_TS = 256;
 
 export class PreviewDecoderRegistry implements DecoderRegistry {
   private readonly entries = new Map<string, DecoderEntry>();
+  private readonly maxDecodeQueueSize: number;
+
+  constructor(maxDecodeQueueSize = Number.POSITIVE_INFINITY) {
+    this.maxDecodeQueueSize = maxDecodeQueueSize;
+  }
 
   configure(
     name: string,
@@ -224,6 +229,14 @@ export class PreviewDecoderRegistry implements DecoderRegistry {
     if (entry.decoder.state !== "configured") {
       incrementGauge(`ui.preview_decoder_drops_not_configured.${name}`);
       setGauge(`ui.preview_decoder_state.${name}`, entry.decoder.state);
+      return;
+    }
+    if (entry.decoder.decodeQueueSize >= this.maxDecodeQueueSize) {
+      // This observer is falling behind. Discard its queued work and wait for
+      // the next keyframe; never request an encoder/recording configuration change.
+      entry.onError?.();
+      this.close(name);
+      incrementGauge(`ui.preview_decoder_overload_drops.${name}`);
       return;
     }
     entry.pendingSourceTs.set(ptsUs, sourceTimestampUs);

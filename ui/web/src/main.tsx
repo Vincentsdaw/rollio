@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { MonitorApp } from "./MonitorApp";
+import "./monitor.css";
 import { SetupApp } from "./SetupApp";
 import "./index.css";
 import { loadRuntimeConfig } from "./lib/runtime-config";
@@ -22,10 +24,16 @@ async function bootstrap() {
   renderStatus("Loading Rollio UI...");
 
   try {
-    const runtimeConfig = await loadRuntimeConfig();
+    const isMonitor = window.location.pathname === "/monitor";
+    const standalone = new URLSearchParams(window.location.search).get("source") === "standalone";
+    if (isMonitor) document.body.classList.add("monitor-page");
+    const runtimeConfig = await loadRuntimeConfig(fetch, window.location,
+      isMonitor ? `/api/monitor-config?source=${standalone ? "standalone" : "collect"}` : "/api/runtime-config");
     root.render(
       <StrictMode>
-        {runtimeConfig.appMode === "setup" ? (
+        {isMonitor ? (
+          <MonitorApp runtimeConfig={runtimeConfig} standalone={standalone} />
+        ) : runtimeConfig.appMode === "setup" ? (
           <SetupApp runtimeConfig={runtimeConfig} />
         ) : (
           <App runtimeConfig={runtimeConfig} />

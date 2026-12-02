@@ -6,6 +6,8 @@
 
 本快照的 `third_party/` 已作为普通文件纳入 Git，没有 gitlink 子模块，不需要访问旧私有 GitLab 子模块地址。保留第三方 LICENSE/NOTICE。Cargo/PyPI/npm 的依赖仍需联网下载。XRoboToolkit **PC Service 和原生 SDK 需要在新主机另外安装**，默认 SDK 为 `/opt/apps/roboticsservice/SDK/x64/libPXREARobotSDK.so`；仓库内的绑定源码不代替完整 PC Service。
 
+本机项目根目录为 `/home/www/Rollio`，双臂采集使用 `config/local/xrobot-piper-dual.toml`。本机配置的 XR SDK 位于 `/home/www/Rollio/.sysroot/xrobot-pc-service/opt/apps/roboticsservice/SDK/x64/libPXREARobotSDK.so`。
+
 ## 1. 安装开发环境与依赖
 
 克隆仓库，进入根目录。安装 Rust stable（rustup）、Node.js 22.12+ 与 npm、uv；Python 使用 3.11 或更新版本。Rust 最低版本及依赖应满足当前 Cargo.lock，建议使用当前 stable。以下命令在新主机执行：
@@ -55,6 +57,7 @@ python3 scripts/configure_piper_host.py --mode dual --profile debug
 生成路径后的文件检查与结构校验：
 
 ```bash
+cd /home/www/Rollio
 python3 scripts/configure_piper_host.py --mode dual --profile debug --check
 ./target/debug/rollio-config validate --config config/local/xrobot-piper-dual.toml
 ```
@@ -66,12 +69,18 @@ python3 scripts/configure_piper_host.py --mode dual --profile debug --check
 本项目配置会使能机械臂，并在启动及正常退出时回 Home。现场确认路径可通行后，由操作者启动 PC Service、连接头显，再从仓库根目录运行：
 
 ```bash
-source robots/piper/.venv/bin/activate
-eval "$(python3 build.py env)"
+bash /home/www/Rollio/.sysroot/xrobot-pc-service/opt/apps/roboticsservice/runService.sh
+```
+
+在采集终端运行：
+
+```bash
+cd /home/www/Rollio
+source config/local/rollio-runtime-env.sh
 camera_test_dir="$PWD/rollio-logs/camera-timing-$(date +%Y%m%d-%H%M%S)-$$"
 ROLLIO_CAMERA_TIMING_LOG_DIR="$camera_test_dir/timing" \
 ROLLIO_LOG_DIR="$camera_test_dir/runtime" \
-./target/debug/rollio collect --config config/local/xrobot-piper-dual.toml
+rollio collect --config config/local/xrobot-piper-dual.toml
 ```
 
 双臂进入健康跟随后，左 X 第一次开始 `[RECORDING]`，第二次停止 `[PENDING]`，第三次确认保存 `[SAVING]`。退出跟随可能自动停止录制，因此按终端当前状态操作。**只有 `[SAVED]` 和输出路径出现，才表示收到真实存储成功回执。** 第三次 X 发出请求和 Ctrl+C 退出本身都不等于保存完成。保存超过 10 秒会提示尚未确认，仍需等待或查看日志。

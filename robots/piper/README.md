@@ -32,31 +32,33 @@
 以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-v21/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
 
 ```bash
-source robots/piper/.venv/bin/activate
-eval "$(./build.py env)"
+cd /home/www/Rollio
+source config/local/rollio-runtime-env.sh
 rollio collect --config config/xrobot-piper.toml
 # 或：
-rollio collect --config config/xrobot-piper-dual.toml
+rollio collect --config config/local/xrobot-piper-dual.toml
 # 或：确保 rollio-device-agx-nero 已安装并在 PATH 中
 rollio collect --config config/xrobot-nero.toml
 ```
 
-每次只运行其中一个项目。上述是完成现场配置后的启动命令，PiPER 启动及正常退出都会主动回 Home。源代码变更后需统一重建 Rust 组件，尤其不能混用旧 controller/router/assembler 二进制。双臂配置的两台腕部 D405 使用 `rollio-device-realsense`，第三视角 LRCP IMX586 使用 `rollio-device-v4l2`（当前 `/dev/video14`）。三路均只配置 color，YUYV 输入、CPU 编码、640×480、30 fps，不录深度。每台硬件须实际支持这个 profile；同时检查 USB 带宽及掉帧。
+每次只运行其中一个项目。上述是完成现场配置后的启动命令，PiPER 启动及正常退出都会主动回 Home。源代码变更后需统一重建 Rust 组件，尤其不能混用旧 controller/router/assembler 二进制。双臂配置的两台腕部 D405 使用 `rollio-device-realsense`，第三视角 LRCP IMX586 使用 `rollio-device-v4l2`（本机节点以 `config/local/xrobot-piper-dual.toml` 的 `third_person.id` 为准）。三路均只配置 color，YUYV 输入、CPU 编码、640×480、30 fps，不录深度。每台硬件须实际支持这个 profile；同时检查 USB 带宽及掉帧。
 
 ### 首次现场配置
 
-- 双臂文件中的右 `can0`／左 `can1` 是待确认预设。辨认两台实体后，逐侧填写 `id`、`interface` 和自己的 `limits_report`，不能把一台设备报告复制为另一台的实测报告。
-- 双臂配置的 `wrist_left`／`wrist_right` 按 RealSense 序列号绑定，`third_person` 按 V4L2 捕获节点绑定；当前 `/dev/video14` 经现场查询确认支持 YUYV 640×480@30，插拔后需检查编号，拿到实际 `/dev/v4l/by-id/…` 路径后可替换为稳定路径。Nero 新入口仍按各自相机序列号配置。相机安装位置由配置定义。
+- 本机配置的左 `can0`／右 `can1` 要与实际连接核对。辨认两台实体后，逐侧填写 `id`、`interface` 和自己的 `limits_report`，不能把一台设备报告复制为另一台的实测报告。
+- 双臂配置的 `wrist_left`／`wrist_right` 按 RealSense 序列号绑定，`third_person` 按 V4L2 捕获节点绑定；原测试机的 `/dev/video14` 支持 YUYV 640×480@30。本机 `third_person` 使用 `/dev/v4l/by-id/…` 路径，插拔或换机后需核对实际节点和格式。Nero 新入口仍按各自相机序列号配置。相机安装位置由配置定义。
 - 每台 PiPER 的 `[devices.kinematics].tcp_pose` 是法兰到 TCP 的 `[x,y,z,qx,qy,qz,qw]`，单位米／xyzw。当前两侧均 `[0,0,0.133,0,0,0,1]`；省略此表兼容原默认值。FK、IK、雅可比和手柄锚点使用一致的 TCP。`check-fk` 仍比较裸法兰；独立有限运动 CLI 保留原默认工具，不会自动读取项目配置中的自定义 TCP。
 - 两侧默认 100 mm 夹爪、1 N m 设置、六轴零位 Home、JS 200 Hz，同向基座映射。夹爪参数仍与每侧设备报告及现场读数核对。
 
 辨认硬件并保证空间适合后，由操作者执行查询和配置验证：
 
 ```bash
-rollio-device-piper inspect can0 --output robots/piper/device-info-right.json
-rollio-device-piper inspect can1 --output robots/piper/device-info-left.json
+read -r -p "左臂实际 CAN 接口: " PIPER_LEFT_CAN
+read -r -p "右臂实际 CAN 接口: " PIPER_RIGHT_CAN
+rollio-device-piper inspect "$PIPER_LEFT_CAN" --output robots/piper/device-info-left.json
+rollio-device-piper inspect "$PIPER_RIGHT_CAN" --output robots/piper/device-info-right.json
 cameras/build-amd64-debug/realsense/rollio-device-realsense probe --json
-rollio-config validate --config config/xrobot-piper-dual.toml
+rollio-config validate --config config/local/xrobot-piper-dual.toml
 ```
 
 两份报告应完整，分别核对固件、关节范围和夹爪行程。`validate` 检查配置，不证明 CAN 左右对应、序列号或实体安装正确。相机、Nero 驱动的安装与现场设备在线状态需要另行确认。
@@ -83,12 +85,12 @@ LeRobot assembler 正常退出或故障退出时，把尚未确认的机器人�
 
 ### 离线数据检查
 
-双臂默认写入 `output/xrobot-piper-dual/`。公共检查器从元信息读取通道名及动作维度，适用于单臂 PiPER、双臂 PiPER和单臂 Nero，不写死左右设备名。需要 PyArrow，视频检查还需要 ffprobe：
+本机双臂写入 `output/xrobot-piper-dual-v21/`。公共检查器从元信息读取通道名及动作维度，适用于单臂 PiPER、双臂 PiPER和单臂 Nero，不写死左右设备名。需要 PyArrow，视频检查还需要 ffprobe：
 
 ```bash
-python scripts/check_episode_alignment.py output/xrobot-piper-dual --episode 0
+python scripts/check_episode_alignment.py output/xrobot-piper-dual-v21 --episode 0
 # 原脚本路径仍可用，转调同一实现：
-python robots/piper/scripts/check_dual_alignment.py output/xrobot-piper-dual --episode 0
+python robots/piper/scripts/check_dual_alignment.py output/xrobot-piper-dual-v21 --episode 0
 ```
 
 机器人每行使用统一 30 Hz 时间网格，选取该时刻之前最近的真实样本；开始前样本的相对时间允许为负。检查器核对落盘值与原始样本，默认关节年龄 ≤15 ms、任意两臂反馈时差 ≤10 ms、其他流年龄 ≤100 ms；视频检查尺寸、PTS 顺序、帧间隔和对时间网格的覆盖，默认容差 100 ms。任一缺失或超限返回失败；各阈值可由命令行调整。
@@ -167,7 +169,7 @@ flowchart TD
 **1．离线。** 在完整可构建的源码中先运行 Rust 的项目配置和按钮测试。此处的 PiPER 虚拟环境已通过假设备的跨进程 iceoryx2 测试，覆盖关节、末端、切换前旧命令丢弃、夹爪三档开度及退出失能。真实 SDK 的编码器在模拟传输层上产生了 35 mm 对应的宽度帧。Rust 工作区测试当前受子模块及构建依赖缺失阻挡。运行下列 Rust 构建与测试时应使用完整子模块、Git LFS 对象、Rust 1.88+ 的开发副本，并停止现场采集进程（仓库已有部分 Rust 集成测试会发布全局 shutdown）。
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main
+cd /home/www/Rollio
 ./build.py test --lang rust --no-coracam
 ./build.py build --no-coracam
 ```
@@ -175,8 +177,8 @@ cd /home/yeti/project/Rollio_VR-main
 **2．现场启动。** 在已具备本次构建产物及 XRoboToolkit PC Service 的主机上，先确认头显已连接、手柄有有效追踪。关节 IPC 和 +Z 已有实测，本章不要求重做小位移验收。沿用此前的现场只读检查获取当前模式、使能、关节实测值和限位；只有当前状态需要时，才由操作者按既有准备流程处理。启动会主动回六轴全零 Home，退出也会回 Home；启动前确认该路径可通行。先空载测试夹爪，只运行一个 PiPER 驱动实例。项目设置 `allow_enable=true`，启动会自动使能六轴并回 Home；初始角度越界可直接进入回位，跟随阶段仍检查限位。以下从仓库根目录运行。
 
 ```bash
-source robots/piper/.venv/bin/activate
-eval "$(./build.py env)"
+cd /home/www/Rollio
+source config/local/rollio-runtime-env.sh
 rollio collect --config config/xrobot-piper.toml
 ```
 
@@ -302,7 +304,7 @@ URDF 的限位、速度、质量和惯量没有被当成已验证的硬件控制
 先在本目录更新依赖（开发过程中已在本机完成）：
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main/robots/piper
+cd /home/www/Rollio/robots/piper
 uv sync --locked
 ```
 
@@ -430,7 +432,7 @@ MOVE J 执行关节空间轨迹，末端的中间路径不保证是笛卡尔直�
 本章沿用上章已安装的 numpy/Pinocchio，无需新增依赖。CAN 正常接收时运行：
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main/robots/piper
+cd /home/www/Rollio/robots/piper
 .venv/bin/rollio-device-piper move-pose can0 \
   --limits-report device-info.json \
   --offset-m 0 0 0.001 \
@@ -619,7 +621,7 @@ anchor 时继续迭代。因此理想残差差别也包含算法停止策略的�
 重跑命令（输出选择新文件，不需要机械臂上电）：
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main/robots/piper
+cd /home/www/Rollio/robots/piper
 .venv/bin/python scripts/benchmark_following.py \
   --seconds 2 --output benchmarks/following-new.json
 ```
@@ -637,7 +639,7 @@ cd /home/yeti/project/Rollio_VR-main/robots/piper
 先退出其他运动控制进程，在确认 J6 周围允许转动 1° 后，从当前状态检查：
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main/robots/piper
+cd /home/www/Rollio/robots/piper
 .venv/bin/python scripts/check_motion_state.py --limits-report device-info.json
 .venv/bin/rollio-device-piper check-enable can0 --execute
 ```
@@ -773,7 +775,7 @@ JS 请求发出后的反馈故障、模式变化、取消或循环卡顿会请�
 预览不会发送模式、使能或运动命令：
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main/robots/piper
+cd /home/www/Rollio/robots/piper
 .venv/bin/rollio-device-piper move-joints can0 \
   --limits-report device-info.json \
   --offset-deg 0 0 0 0 0 0 \
@@ -896,7 +898,7 @@ Rust `BinaryDeviceConfig.extra` 已支持额外设备配置的透传，本章不
 ```toml
 [motion]
 enabled = true
-limits_report = "/home/yeti/project/Rollio_VR-main/robots/piper/device-info.json"
+limits_report = "/home/www/Rollio/robots/piper/device-info.json"
 controller = "js"
 allow_enable = false
 ```
@@ -926,7 +928,7 @@ allow_enable = false
 首先只验证配置，不加载 SDK、不连接 CAN、不打开 IPC，也不读取报告内容：
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main/robots/piper
+cd /home/www/Rollio/robots/piper
 .venv/bin/rollio-device-piper run \
   --config examples/command-following-device.toml --dry-run
 ```

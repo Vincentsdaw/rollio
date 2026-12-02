@@ -188,7 +188,8 @@ export type WebSocketFactory = (url: string) => WebSocketLike;
 
 export interface UseControlSocketOptions {
   websocketFactory?: WebSocketFactory;
-  mode?: "collect" | "setup";
+  mode?: "collect" | "setup" | "observe";
+  active?: boolean;
 }
 
 export interface UsePreviewSocketOptions {
@@ -430,6 +431,7 @@ export function useControlSocket(
 
   const handlers = useMemo<SocketHandlers>(() => ({
     onOpen: (ws) => {
+      if (mode === "observe") return;
       if (mode === "setup") {
         ws.send(encodeSetupCommand("setup_get_state"));
       } else {
@@ -532,7 +534,7 @@ export function useControlSocket(
   const { send } = useReconnectingSocket(url, {
     websocketFactory,
     binaryType: "arraybuffer",
-    enabled: true,
+    enabled: options.active ?? true,
     handlers,
   });
 

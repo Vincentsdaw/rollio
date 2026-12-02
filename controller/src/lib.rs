@@ -1,3 +1,5 @@
+mod camera_preview;
+pub use camera_preview::run as run_camera_preview;
 mod cli;
 mod collect;
 mod cora_bridge;

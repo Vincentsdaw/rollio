@@ -129,8 +129,9 @@ export function normalizeRuntimeConfig(
 export async function loadRuntimeConfig(
   fetchImpl: typeof fetch = fetch,
   location: LocationLike = window.location,
+  endpoint = "/api/runtime-config",
 ): Promise<UiRuntimeConfig> {
-  const response = await fetchImpl("/api/runtime-config", {
+  const response = await fetchImpl(endpoint, {
     cache: "no-store",
     headers: {
       Accept: "application/json",

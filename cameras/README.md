@@ -85,11 +85,12 @@ algorithm; the shared 5-second hard offset refresh and monotonicity clamp are
 unchanged.
 
 ```bash
-cd /home/yeti/project/Rollio_VR-main
+cd /home/www/Rollio
+source config/local/rollio-runtime-env.sh
 camera_test_dir="$PWD/rollio-logs/camera-timing-$(date +%Y%m%d-%H%M%S)-$$"
 ROLLIO_CAMERA_TIMING_LOG_DIR="$camera_test_dir/timing" \
 ROLLIO_LOG_DIR="$camera_test_dir/runtime" \
-./target/debug/rollio collect --config config/xrobot-piper-dual.toml
+rollio collect --config config/local/xrobot-piper-dual.toml
 ```
 
 Each serial/bus/channel gets an exclusively created CSV with PID and a random

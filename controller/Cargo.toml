@@ -2,6 +2,7 @@
 name = "rollio"
 version = "1.0.1"
 edition = "2021"
+default-run = "rollio"
 
 [dependencies]
 airbot_play_rust = { path = "../third_party/airbot-play-rust", default-features = false }
