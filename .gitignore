@@ -66,3 +66,13 @@ skills-lock.json
 
 # Local agent instructions
 AGENTS.md
+
+# Host-specific environments, generated deployment configs and diagnostics
+.venv*/
+venv/
+.pytest_cache/
+.ruff_cache/
+/config/local/
+.env
+.env.*
+!.env.example

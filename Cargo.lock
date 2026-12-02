@@ -2990,8 +2990,10 @@ dependencies = [
 name = "rollio-storage-local-lerobot"
 version = "1.0.1"
 dependencies = [
+ "arrow-array",
  "clap",
  "iceoryx2",
+ "parquet",
  "rollio-build-info",
  "rollio-bus",
  "rollio-types",

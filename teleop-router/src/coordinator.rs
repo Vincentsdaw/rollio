@@ -569,8 +569,14 @@ impl CoordinatorState {
         now: Instant,
         reason: DisableReason,
     ) -> Vec<CoordinatorEffect> {
-        let was_active =
-            self.permit || self.parking || matches!(self.mode, GroupMode::WaitingForModeAcks(_));
+        let was_active = self.permit
+            || self.parking
+            || matches!(
+                self.mode,
+                GroupMode::WaitingForModeAcks(_)
+                    | GroupMode::Stable(DeviceChannelMode::CommandFollowing)
+                    | GroupMode::Stable(DeviceChannelMode::FreeDrive)
+            );
         let already_disabling = self.mode == GroupMode::WaitingForDisabledAcks
             || (self.mode == GroupMode::Stable(DeviceChannelMode::Disabled)
                 && self.all_members_in_mode(DeviceChannelMode::Disabled));
@@ -607,12 +613,7 @@ impl CoordinatorState {
             self.disabled_started_at = None;
         }
         let mut effects = vec![CoordinatorEffect::SetGroupPermit(false)];
-        if was_active
-            && !matches!(
-                reason,
-                DisableReason::ExplicitRequest | DisableReason::OperatorAPlusB
-            )
-        {
+        if was_active {
             // Idempotent stop cannot turn Pending into Keep or Idle into Recording.
             effects.push(CoordinatorEffect::Episode(EpisodeCommand::Stop));
         }
@@ -713,6 +714,7 @@ impl CoordinatorState {
                     self.permit = false;
                     self.mode = GroupMode::WaitingForModeAcks(target);
                     self.mode_change_deadline = Some(now + self.config.mode_ack_timeout);
+                    effects.push(CoordinatorEffect::Episode(EpisodeCommand::Stop));
                     effects.push(CoordinatorEffect::SetGroupPermit(false));
                     effects.extend(self.disarm_grip_routes());
                     effects.extend(self.config.member_ids.iter().map(|member_id| {
@@ -1076,7 +1078,20 @@ pub fn run_coordinator(
         effects.extend(state.tick(now));
         for effect in resolve_effect_priority(effects) {
             match effect {
-                CoordinatorEffect::SetGroupPermit(permit) => permit_state = permit,
+                CoordinatorEffect::SetGroupPermit(permit) => {
+                    permit_state = permit;
+                    permit_sequence = permit_sequence.saturating_add(1);
+                    permit_publisher.send_copy(TeleopGate {
+                        timestamp_us: now_us(),
+                        sequence: permit_sequence,
+                        engaged: u8::from(permit),
+                        tracking_valid: u8::from(permit),
+                        filter_valid: u8::from(permit),
+                        action: TeleopAction::None,
+                        reserved: [0; 4],
+                    })?;
+                    last_permit_publish = now;
+                }
                 CoordinatorEffect::PublishRouteGate { route_id, gate } => {
                     if let Some(route) = routes.iter().find(|route| route.route_id == route_id) {
                         if let Some(publisher) = route.gate_publisher.as_ref() {
@@ -1350,6 +1365,28 @@ mod tests {
             },
             start,
         )
+    }
+
+    #[test]
+    fn every_following_exit_stops_episode_before_member_mode_change() {
+        for reason in [
+            DisableReason::ExplicitRequest,
+            DisableReason::OperatorAPlusB,
+        ] {
+            let now = Instant::now();
+            let mut state = fixture(now);
+            state.mode = GroupMode::Stable(DeviceChannelMode::CommandFollowing);
+            let effects = resolve_effect_priority(state.force_disabled_with_reason(now, reason));
+            let stop = effects
+                .iter()
+                .position(|e| matches!(e, CoordinatorEffect::Episode(EpisodeCommand::Stop)))
+                .unwrap();
+            let mode = effects
+                .iter()
+                .position(|e| matches!(e, CoordinatorEffect::SetMemberMode { .. }))
+                .unwrap();
+            assert!(stop < mode);
+        }
     }
 
     #[test]

@@ -51,6 +51,10 @@ struct DatasetInfo {
     robot_type: Option<String>,
     total_episodes: u32,
     total_frames: u64,
+    #[serde(default)]
+    total_videos: u32,
+    #[serde(default)]
+    total_chunks: u32,
     total_tasks: u32,
     chunks_size: u32,
     fps: u32,
@@ -143,6 +147,10 @@ pub fn run_with_config(config: StorageRuntimeConfig) -> Result<(), Box<dyn Error
                     episode_index,
                     output_path,
                 } => {
+                    eprintln!(
+                        "rollio-storage-local-lerobot: stored episode={episode_index} output={}",
+                        output_path.display()
+                    );
                     stored_publisher.send_copy(EpisodeStored {
                         episode_index,
                         output_path: FixedString256::new(&output_path.to_string_lossy()),
@@ -162,6 +170,11 @@ pub fn run_with_config(config: StorageRuntimeConfig) -> Result<(), Box<dyn Error
                 episode_index: sample.payload().episode_index,
                 staging_dir: PathBuf::from(sample.payload().staging_dir.as_str()),
             };
+            eprintln!(
+                "rollio-storage-local-lerobot: received EpisodeReady episode={} staging={}",
+                request.episode_index,
+                request.staging_dir.display()
+            );
             command_tx.send(WorkerCommand::Store(request))?;
         }
 
@@ -296,6 +309,32 @@ fn store_episode_local(
     fs::create_dir_all(&output_root)?;
 
     let staged_info = read_dataset_info(&request.staging_dir.join("meta/info.json"))?;
+    let info_path = output_root.join("meta/info.json");
+    if info_path.exists() {
+        let existing = read_dataset_info(&info_path)?;
+        if existing.codebase_version != staged_info.codebase_version
+            || existing.data_path != staged_info.data_path
+            || existing.video_path != staged_info.video_path
+            || existing.fps != staged_info.fps
+            || existing.chunks_size != staged_info.chunks_size
+        {
+            return Err("dataset metadata is incompatible with this recording; use a new storage.output_path (staged episode retained)".into());
+        }
+    }
+    // v2.1 indices are continuous across stored episodes, including after restart.
+    if staged_info.features.contains_key("index") {
+        let offset = if info_path.exists() {
+            read_dataset_info(&info_path)?.total_frames
+        } else {
+            0
+        };
+        rebase_indices(
+            &request.staging_dir,
+            request.episode_index,
+            &staged_info,
+            offset,
+        )?;
+    }
     merge_tree_if_present(&request.staging_dir.join("data"), &output_root.join("data"))?;
     merge_tree_if_present(
         &request.staging_dir.join("videos"),
@@ -327,6 +366,58 @@ fn store_episode_local(
     Ok(output_root)
 }
 
+fn rebase_indices(
+    root: &Path,
+    episode: u32,
+    info: &DatasetInfo,
+    offset: u64,
+) -> Result<(), Box<dyn Error>> {
+    use arrow_array::{ArrayRef, Int64Array, RecordBatch, RecordBatchReader};
+    use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
+    use std::sync::Arc;
+    let path = root.join(
+        info.data_path
+            .replace(
+                "{episode_chunk:03d}",
+                &format!("{:03}", episode / info.chunks_size.max(1)),
+            )
+            .replace("{episode_index:06d}", &format!("{episode:06}")),
+    );
+    let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&path)?)?.build()?;
+    let temporary = path.with_extension("parquet.reindex");
+    let mut writer = ArrowWriter::try_new(File::create(&temporary)?, reader.schema(), None)?;
+    let mut next = offset;
+    for batch in reader {
+        let batch = batch?;
+        let values = (next..next + batch.num_rows() as u64)
+            .map(|v| v as i64)
+            .collect::<Vec<_>>();
+        next += batch.num_rows() as u64;
+        let mut columns = batch.columns().to_vec();
+        for name in ["index", "global_index"] {
+            if let Ok(index) = batch.schema().index_of(name) {
+                columns[index] = Arc::new(Int64Array::from(values.clone())) as ArrayRef;
+            }
+        }
+        writer.write(&RecordBatch::try_new(batch.schema(), columns)?)?;
+    }
+    writer.close()?;
+    fs::rename(temporary, path)?;
+    let stats_path = root.join("meta/episodes_stats.jsonl");
+    let mut stats: serde_json::Value = serde_json::from_slice(&fs::read(&stats_path)?)?;
+    let n = next - offset;
+    if n > 0 {
+        for name in ["index", "global_index"] {
+            stats["stats"][name] = serde_json::json!({
+                "min":[offset], "max":[next-1], "mean":[offset as f64 + (n-1) as f64 / 2.0],
+                "std":[((n as f64 * n as f64 - 1.0) / 12.0).sqrt()], "count":[n]
+            });
+        }
+    }
+    fs::write(stats_path, format!("{}\n", serde_json::to_string(&stats)?))?;
+    Ok(())
+}
+
 fn read_dataset_info(path: &Path) -> Result<DatasetInfo, Box<dyn Error>> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
@@ -342,6 +433,8 @@ fn update_root_info(path: &Path, staged: DatasetInfo) -> Result<(), Box<dyn Erro
         DatasetInfo {
             total_episodes: 0,
             total_frames: 0,
+            total_videos: 0,
+            total_chunks: 0,
             total_tasks: staged.total_tasks,
             codebase_version: staged.codebase_version.clone(),
             robot_type: staged.robot_type.clone(),
@@ -358,7 +451,11 @@ fn update_root_info(path: &Path, staged: DatasetInfo) -> Result<(), Box<dyn Erro
 
     info.total_episodes = info.total_episodes.saturating_add(staged.total_episodes);
     info.total_frames = info.total_frames.saturating_add(staged.total_frames);
+    info.total_videos = info.total_videos.saturating_add(staged.total_videos);
+    info.total_chunks = info.total_chunks.max(staged.total_chunks);
     info.total_tasks = info.total_tasks.max(staged.total_tasks);
+    info.splits
+        .insert("train".into(), format!("0:{}", info.total_episodes));
     if info.robot_type.is_none() {
         info.robot_type = staged.robot_type;
     }
@@ -456,6 +553,111 @@ fn move_or_copy_file(source: &Path, destination: &Path) -> Result<(), Box<dyn Er
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn stores_continuous_indices_and_matching_statistics_across_episodes() {
+        use arrow_array::{ArrayRef, Int64Array, RecordBatch};
+        use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
+        use std::sync::Arc;
+        let root = temp_dir("continuous-indices");
+        let config = test_config(root.clone());
+        for (episode, count, offset) in [(0, 3, 0), (1, 2, 3)] {
+            let staging = write_staged_episode(temp_dir("reindex-stage"), episode, count);
+            let info_path = staging.join("meta/info.json");
+            let mut info = read_dataset_info(&info_path).unwrap();
+            info.data_path =
+                "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet".into();
+            info.features.insert(
+                "index".into(),
+                FeatureSpec {
+                    dtype: "int64".into(),
+                    shape: vec![1],
+                    names: None,
+                    video_info: None,
+                },
+            );
+            fs::write(&info_path, serde_json::to_vec(&info).unwrap()).unwrap();
+            let data_path = staging.join(format!("data/chunk-000/episode_{episode:06}.parquet"));
+            let values = Arc::new(Int64Array::from(vec![999_i64; count as usize])) as ArrayRef;
+            let batch =
+                RecordBatch::try_from_iter([("index", values.clone()), ("global_index", values)])
+                    .unwrap();
+            let mut writer =
+                ArrowWriter::try_new(File::create(&data_path).unwrap(), batch.schema(), None)
+                    .unwrap();
+            writer.write(&batch).unwrap();
+            writer.close().unwrap();
+            store_episode_local(
+                &config,
+                &EpisodeReadyRequest {
+                    episode_index: episode,
+                    staging_dir: staging,
+                },
+            )
+            .unwrap();
+            let reader = ParquetRecordBatchReaderBuilder::try_new(
+                File::open(root.join(format!("data/chunk-000/episode_{episode:06}.parquet")))
+                    .unwrap(),
+            )
+            .unwrap()
+            .build()
+            .unwrap();
+            let batch = reader.into_iter().next().unwrap().unwrap();
+            for name in ["index", "global_index"] {
+                let values = batch
+                    .column_by_name(name)
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .unwrap();
+                assert_eq!(
+                    values.values().as_ref(),
+                    &(offset..offset + count as i64).collect::<Vec<_>>()
+                );
+            }
+        }
+        let info = read_dataset_info(&root.join("meta/info.json")).unwrap();
+        assert_eq!(info.total_frames, 5);
+        assert_eq!(info.splits["train"], "0:2");
+        let stats = fs::read_to_string(root.join("meta/episodes_stats.jsonl")).unwrap();
+        let last: serde_json::Value = serde_json::from_str(stats.lines().last().unwrap()).unwrap();
+        assert_eq!(last["stats"]["index"]["mean"][0], 3.5);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn incompatible_dataset_is_rejected_before_any_files_move() {
+        let root = temp_dir("incompatible-root");
+        let config = test_config(root.clone());
+        let first = write_staged_episode(temp_dir("old-stage"), 0, 10);
+        store_episode_local(
+            &config,
+            &EpisodeReadyRequest {
+                episode_index: 0,
+                staging_dir: first,
+            },
+        )
+        .unwrap();
+        let staging = write_staged_episode(temp_dir("new-stage"), 1, 10);
+        let info_path = staging.join("meta/info.json");
+        let mut info = read_dataset_info(&info_path).unwrap();
+        info.codebase_version = "1.0.1".into();
+        fs::write(info_path, serde_json::to_vec(&info).unwrap()).unwrap();
+        assert!(store_episode_local(
+            &config,
+            &EpisodeReadyRequest {
+                episode_index: 1,
+                staging_dir: staging.clone()
+            }
+        )
+        .is_err());
+        assert!(staging
+            .join("data/chunk-000/episode_000001.parquet")
+            .exists());
+        assert!(!root.join("data/chunk-000/episode_000001.parquet").exists());
+        fs::remove_dir_all(staging).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn store_episode_local_moves_files_and_updates_info() {
@@ -735,6 +937,8 @@ mod tests {
             robot_type: Some("leader_arm".into()),
             total_episodes: 1,
             total_frames: frame_count,
+            total_videos: 1,
+            total_chunks: 1,
             total_tasks: 1,
             chunks_size: 1000,
             fps: 30,

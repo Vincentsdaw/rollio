@@ -67,6 +67,7 @@ class AlignmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             info = self.fixture(root, [6, 6])
+            info["video_path"] = "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
             paths = []
             for name, color in (
                 ("wrist_left", "red"),
@@ -74,7 +75,7 @@ class AlignmentTests(unittest.TestCase):
                 ("third_person", "blue"),
             ):
                 channel = f"{name}__color"
-                path = root / f"videos/chunk-000/{channel}/episode_000000.mp4"
+                path = root / f"videos/chunk-000/observation.images.{channel}/episode_000000.mp4"
                 path.parent.mkdir(parents=True)
                 subprocess.run(
                     [

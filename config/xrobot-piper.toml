@@ -37,7 +37,7 @@ recorded_states = []
 
 [[devices]]
 name = "piper"
-executable = "/home/yeti/project/Rollio_VR-main/robots/piper/.venv/bin/rollio-device-piper"
+executable = "robots/piper/.venv/bin/rollio-device-piper"
 driver = "piper"
 id = "can0"
 interface = "can0"
@@ -49,7 +49,7 @@ tcp_pose = [0.0, 0.0, 0.133, 0.0, 0.0, 0.0, 1.0]
 
 [devices.motion]
 enabled = true
-limits_report = "/home/yeti/project/Rollio_VR-main/robots/piper/device-info.json"
+limits_report = "robots/piper/device-info.json"
 controller = "js"
 allow_enable = true
 record_sent_actions = true
@@ -99,7 +99,7 @@ leader_state = "pose"
 follower_command = "end_pose"
 record_actions = [
   { source = "command", kind = "end_pose", name = "end_pose", training = false },
-  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true },
+  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "grip"
 control_group = "right_arm"
@@ -117,7 +117,7 @@ mapping = "parallel"
 leader_state = "pose"
 follower_command = "parallel_position"
 record_actions = [
-  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true },
+  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "trigger"
 control_group = "right_arm"
@@ -130,4 +130,4 @@ staging_dir = "/dev/shm/rollio-xrobot-piper"
 
 [storage]
 backend = "local"
-output_path = "./output/xrobot-piper-lerobot"
+output_path = "./output/xrobot-piper-v21"

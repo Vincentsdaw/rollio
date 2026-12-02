@@ -2205,6 +2205,7 @@ mod tests {
                 record_name: Some("joint_position_ik".into()),
                 training: true,
                 retain_previous_sample: false,
+                max_age_ms: None,
                 value_len: 7,
             }],
             sensors: Vec::new(),

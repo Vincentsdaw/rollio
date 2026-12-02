@@ -39,7 +39,7 @@ recorded_states = []
 
 [[devices]]
 name = "piper_left"
-executable = "/home/yeti/project/Rollio_VR-main/robots/piper/.venv/bin/rollio-device-piper"
+executable = "robots/piper/.venv/bin/rollio-device-piper"
 driver = "piper"
 id = "can0"
 interface = "can0"
@@ -51,7 +51,7 @@ tcp_pose = [0.0, 0.0, 0.133, 0.0, 0.0, 0.0, 1.0]
 
 [devices.motion]
 enabled = true
-limits_report = "/home/yeti/project/Rollio_VR-main/robots/piper/device-info-left.json"
+limits_report = "robots/piper/device-info-left.json"
 controller = "js"
 allow_enable = true
 record_sent_actions = true
@@ -82,7 +82,7 @@ control_frequency_hz = 200.0
 
 [[devices]]
 name = "piper_right"
-executable = "/home/yeti/project/Rollio_VR-main/robots/piper/.venv/bin/rollio-device-piper"
+executable = "robots/piper/.venv/bin/rollio-device-piper"
 driver = "piper"
 id = "can1"
 interface = "can1"
@@ -94,7 +94,7 @@ tcp_pose = [0.0, 0.0, 0.133, 0.0, 0.0, 0.0, 1.0]
 
 [devices.motion]
 enabled = true
-limits_report = "/home/yeti/project/Rollio_VR-main/robots/piper/device-info-right.json"
+limits_report = "robots/piper/device-info-right.json"
 controller = "js"
 allow_enable = true
 record_sent_actions = true
@@ -126,7 +126,7 @@ control_frequency_hz = 200.0
 [[devices]]
 name = "wrist_left"
 driver = "realsense"
-executable = "/home/yeti/project/Rollio_VR-main/cameras/build-amd64-debug/realsense/rollio-device-realsense"
+executable = "cameras/build-amd64-debug/realsense/rollio-device-realsense"
 # Replace with the physical camera serial, not /dev/videoN.
 id = "260322270634"
 bus_root = "wrist_left"
@@ -147,7 +147,7 @@ backend = "cpu"
 [[devices]]
 name = "wrist_right"
 driver = "realsense"
-executable = "/home/yeti/project/Rollio_VR-main/cameras/build-amd64-debug/realsense/rollio-device-realsense"
+executable = "cameras/build-amd64-debug/realsense/rollio-device-realsense"
 # Replace with the physical camera serial, not /dev/videoN.
 id = "218622279437"
 bus_root = "wrist_right"
@@ -167,10 +167,11 @@ backend = "cpu"
 
 [[devices]]
 name = "third_person"
-driver = "realsense"
-executable = "/home/yeti/project/Rollio_VR-main/cameras/build-amd64-debug/realsense/rollio-device-realsense"
-# Replace with the physical camera serial, not /dev/videoN.
-id = "233522074971"
+driver = "v4l2"
+executable = "target/debug/rollio-device-v4l2"
+# LRCP IMX586 (USB 1c45:6200), capture node confirmed by v4l2-ctl.
+# USB reconnects may renumber /dev/videoN; replace with its /dev/v4l/by-id path when available.
+id = "/dev/video14"
 bus_root = "third_person"
 
 [[devices.channels]]
@@ -209,7 +210,7 @@ leader_state = "pose"
 follower_command = "end_pose"
 record_actions = [
   { source = "command", kind = "end_pose", name = "end_pose", training = false },
-  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true },
+  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "grip"
 control_group = "both_arms"
@@ -227,7 +228,7 @@ mapping = "parallel"
 leader_state = "pose"
 follower_command = "parallel_position"
 record_actions = [
-  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true },
+  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "trigger"
 control_group = "both_arms"
@@ -245,7 +246,7 @@ leader_state = "pose"
 follower_command = "end_pose"
 record_actions = [
   { source = "command", kind = "end_pose", name = "end_pose", training = false },
-  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true },
+  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "grip"
 control_group = "both_arms"
@@ -263,7 +264,7 @@ mapping = "parallel"
 leader_state = "pose"
 follower_command = "parallel_position"
 record_actions = [
-  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true },
+  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "trigger"
 control_group = "both_arms"
@@ -276,4 +277,4 @@ staging_dir = "/dev/shm/rollio-xrobot-piper-dual"
 
 [storage]
 backend = "local"
-output_path = "./output/xrobot-piper-dual"
+output_path = "./output/xrobot-piper-dual-v21"

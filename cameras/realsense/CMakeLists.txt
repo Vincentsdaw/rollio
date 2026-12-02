@@ -56,6 +56,9 @@ target_link_libraries(rollio-device-realsense PRIVATE realsense2)
 target_compile_definitions(rollio-device-realsense PRIVATE ROLLIO_HAVE_REALSENSE=1)
 
 if(ROLLIO_BUILD_CPP_TESTS)
+    # Pure offline test: does not enumerate cameras or connect to IPC.
+    add_executable(rollio-realsense-timing-tests tests/timing_diagnostics.cpp)
+    add_test(NAME rollio-realsense-timing-tests COMMAND rollio-realsense-timing-tests)
     add_executable(rollio-device-realsense-tests tests/runtime.cpp)
     target_link_libraries(rollio-device-realsense-tests PRIVATE rollio-common)
     target_compile_definitions(

@@ -2742,6 +2742,9 @@ pub struct ActionRecordConfig {
     /// Keep the last real sample preceding RecordingStart for causal resampling.
     #[serde(default)]
     pub retain_previous_sample: bool,
+    /// Maximum age of a causal training action; None permits event-driven holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4407,6 +4410,9 @@ pub struct AssemblerActionRuntimeConfigV2 {
     pub training: bool,
     #[serde(default)]
     pub retain_previous_sample: bool,
+    /// Maximum age of a causal training action; None permits event-driven holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_ms: Option<u64>,
     pub value_len: u32,
 }
 
@@ -5494,6 +5500,7 @@ impl ProjectConfig {
                             record_name: Some(record.name.clone()),
                             training: record.training,
                             retain_previous_sample: record.retain_previous_sample,
+                            max_age_ms: record.max_age_ms,
                             value_len: match record.kind {
                                 RobotCommandKind::EndPose => 7,
                                 RobotCommandKind::ParallelPosition
@@ -5518,6 +5525,7 @@ impl ProjectConfig {
                     record_name: None,
                     training: true,
                     retain_previous_sample: false,
+                    max_age_ms: None,
                     value_len: match pairing.follower_command {
                         RobotCommandKind::JointPosition | RobotCommandKind::JointMit => dof,
                         RobotCommandKind::ParallelPosition | RobotCommandKind::ParallelMit => {
@@ -5567,6 +5575,7 @@ impl ProjectConfig {
                             record_name: Some(name.into()),
                             training: true,
                             retain_previous_sample: true,
+                            max_age_ms: Some(100),
                             value_len: dof,
                         });
                     }
@@ -5586,6 +5595,7 @@ impl ProjectConfig {
                         record_name: Some("joint_position_ik".into()),
                         training: true,
                         retain_previous_sample: false,
+                        max_age_ms: None,
                         value_len: dof,
                     });
                 }

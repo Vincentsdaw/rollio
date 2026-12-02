@@ -185,7 +185,15 @@ def check(
             channel = name[len("observation.images.") :]
             if "/" in channel or "\\" in channel or ".." in channel:
                 raise ValueError("invalid camera feature name")
-            candidates = list((dataset / f"videos/chunk-{chunk:03}" / channel).glob(f"{stem}.*"))
+            template = info.get("video_path", "")
+            if "{video_key}" in template and "{episode_index" in template:
+                candidates = [dataset / template.format(
+                    episode_chunk=chunk, chunk_index=chunk, episode_index=episode, video_key=name
+                )]
+                candidates = [path for path in candidates if path.is_file()]
+            else:
+                # Read older Rollio layouts for diagnosis as well.
+                candidates = list((dataset / f"videos/chunk-{chunk:03}" / channel).glob(f"{stem}.*"))
             if len(candidates) != 1:
                 raise ValueError(f"{channel}: expected one recorded video, found {len(candidates)}")
             metrics = video_metrics(candidates[0], timeline, feature, max_video_gap_ms)

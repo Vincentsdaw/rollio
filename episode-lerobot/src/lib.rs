@@ -4,6 +4,7 @@ pub mod muxer;
 pub mod packets;
 pub mod raw;
 pub mod runtime;
+mod stats;
 
 use clap::{Parser, Subcommand};
 

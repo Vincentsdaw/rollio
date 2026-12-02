@@ -1,5 +1,24 @@
 # PiPER：FK、IK、控制器与 Rollio IPC 章节
 
+## 采集质量修复（2026-12-01）
+
+- 单/双 PiPER 配置只允许在控制组稳定跟随、permit 心跳有效时开始录制。
+  A 退出跟随、A+B 回零、组故障/permit 丢失会把录制转为 Pending；
+  X 确认保存，Y 丢弃。Disabled/Park 期间仍能保存或丢弃上一条，但不能新建录制。
+  Grip 松开只保持目标，不结束录制。Home 不作为训练动作写入 episode。
+- Stop 使用收到的 permit 撤销时间裁定行时间边界，而不是控制器较晚轮询的时间。
+  PiPER sent-action 的 `max_age_ms=100`，保存前逐流检查因果样本、年龄、维数和有限值。
+  校验失败不生成训练 episode；raw、视频与错误说明移入 `assembler.staging_dir/recovery/`。
+  默认 staging 在 `/dev/shm`，恢复数据需在重启前复制到磁盘。
+- 新录制输出：单臂 `output/xrobot-piper-v21`，双臂 `output/xrobot-piper-dual-v21`。
+  历史 `output/xrobot-piper-dual` 未迁移。保存器拒绝混合不同版本/路径模板/采样率的目录。
+- 修正 v2.1 版本字段、RGB 三通道、官方 episode_chunk/video_key 路径模板；视频目录
+  使用完整 feature 名（如 `observation.images.wrist_left__color`）。补齐 tasks、episode stats、
+  总视频/分块计数、连续 index/global_index 与 train split。图像统计来自解码 RGB，
+  按 64×48 缩放后遍历像素；保存期间会增加解码开销。
+- 离线三相机合成数据已用官方 LeRobot v2.1 + datasets 3.6.0 + PyAV 加载。
+  真实相机 PTS 抖动仍需另行修复，尚未进行新的硬件采集验收。
+
 ## 单臂／双臂统一采集入口
 
 所有模式均由 `rollio collect --config ...` 启动；Rollio 根据配置启动驱动实例、路由、编码器、assembler 和 storage：
@@ -10,7 +29,7 @@
 | `config/xrobot-piper-dual.toml` | 双臂 PiPER，同一驱动两个独立进程 | 左腕、右腕、第三视角 | 左 6 关节 + 左夹爪 + 右 6 关节 + 右夹爪 |
 | `config/xrobot-nero.toml` | 单臂 Nero | 右腕、第三视角 | 7 关节 IK 目标 + 1 夹爪命令 |
 
-以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-lerobot/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
+以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-v21/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
 
 ```bash
 source robots/piper/.venv/bin/activate
@@ -22,12 +41,12 @@ rollio collect --config config/xrobot-piper-dual.toml
 rollio collect --config config/xrobot-nero.toml
 ```
 
-每次只运行其中一个项目。上述是完成现场配置后的启动命令，PiPER 启动及正常退出都会主动回 Home。源代码变更后需统一重建 Rust 组件，尤其不能混用旧 controller/router/assembler 二进制。三路相机复用 `rollio-device-realsense`，只配置 color，YUYV 输入、CPU 编码、640×480、30 fps，不录深度。每台硬件须实际支持这个 profile；同时检查 USB 带宽及掉帧。
+每次只运行其中一个项目。上述是完成现场配置后的启动命令，PiPER 启动及正常退出都会主动回 Home。源代码变更后需统一重建 Rust 组件，尤其不能混用旧 controller/router/assembler 二进制。双臂配置的两台腕部 D405 使用 `rollio-device-realsense`，第三视角 LRCP IMX586 使用 `rollio-device-v4l2`（当前 `/dev/video14`）。三路均只配置 color，YUYV 输入、CPU 编码、640×480、30 fps，不录深度。每台硬件须实际支持这个 profile；同时检查 USB 带宽及掉帧。
 
 ### 首次现场配置
 
 - 双臂文件中的右 `can0`／左 `can1` 是待确认预设。辨认两台实体后，逐侧填写 `id`、`interface` 和自己的 `limits_report`，不能把一台设备报告复制为另一台的实测报告。
-- 三台相机按序列号绑定 `wrist_left`、`wrist_right`、`third_person`；将所有 `REPLACE_WITH_..._SERIAL` 替换为真实序列号后再启动。Nero 新入口同理。相机安装位置只由配置定义，驱动不关心它装在哪条臂上。
+- 双臂配置的 `wrist_left`／`wrist_right` 按 RealSense 序列号绑定，`third_person` 按 V4L2 捕获节点绑定；当前 `/dev/video14` 经现场查询确认支持 YUYV 640×480@30，插拔后需检查编号，拿到实际 `/dev/v4l/by-id/…` 路径后可替换为稳定路径。Nero 新入口仍按各自相机序列号配置。相机安装位置由配置定义。
 - 每台 PiPER 的 `[devices.kinematics].tcp_pose` 是法兰到 TCP 的 `[x,y,z,qx,qy,qz,qw]`，单位米／xyzw。当前两侧均 `[0,0,0.133,0,0,0,1]`；省略此表兼容原默认值。FK、IK、雅可比和手柄锚点使用一致的 TCP。`check-fk` 仍比较裸法兰；独立有限运动 CLI 保留原默认工具，不会自动读取项目配置中的自定义 TCP。
 - 两侧默认 100 mm 夹爪、1 N m 设置、六轴零位 Home、JS 200 Hz，同向基座映射。夹爪参数仍与每侧设备报告及现场读数核对。
 
