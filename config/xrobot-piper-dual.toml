@@ -169,9 +169,9 @@ backend = "cpu"
 name = "third_person"
 driver = "v4l2"
 executable = "target/debug/rollio-device-v4l2"
-# LRCP IMX586 (USB 1c45:6200), capture node confirmed by v4l2-ctl.
-# USB reconnects may renumber /dev/videoN; replace with its /dev/v4l/by-id path when available.
-id = "/dev/video14"
+# LRCP IMX586 (USB 1c45:6200), stable capture path confirmed on the test host.
+# Confirm this by-id path on the target host; another unit may have a different identity.
+id = "/dev/v4l/by-id/usb-RXSX_Technology_Co.__Ltd._LRCP_imx586_RXSX-video-index0"
 bus_root = "third_person"
 
 [[devices.channels]]
