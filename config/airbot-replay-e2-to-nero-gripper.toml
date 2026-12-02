@@ -1,0 +1,60 @@
+# AIRBOT Replay E2 leader -> AGX Nero parallel gripper.
+# AIRBOT G2 follows the same mapping when the follower channel is "g2".
+
+project_name = "airbot-replay-e2-to-nero-gripper"
+mode = "teleop"
+
+[episode]
+format = "mcap"
+fps = 30
+chunk_size = 1000
+
+[visualizer]
+port = 19090
+
+[[devices]]
+name = "replay"
+driver = "airbot-replay"
+id = "PB11C02532000180"
+bus_root = "replay"
+
+[[devices.channels]]
+channel_type = "e2"
+kind = "robot"
+enabled = true
+mode = "free-drive"
+dof = 1
+publish_states = ["parallel_position"]
+recorded_states = ["parallel_position"]
+control_frequency_hz = 250.0
+
+[[devices]]
+name = "nero"
+driver = "agx-nero"
+id = "can1"
+bus_root = "nero"
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+enabled = true
+mode = "command-following"
+dof = 1
+publish_states = ["parallel_position"]
+recorded_states = ["parallel_position"]
+control_frequency_hz = 250.0
+
+[[pairings]]
+leader_device = "replay"
+leader_channel_type = "e2"
+follower_device = "nero"
+follower_channel_type = "gripper"
+mapping = "parallel"
+leader_state = "parallel_position"
+follower_command = "parallel_position"
+joint_scales = [1.0]
+ruckig_smoothing_enabled = true
+
+[storage]
+backend = "local"
+output_path = "./output"

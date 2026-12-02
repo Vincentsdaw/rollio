@@ -1,0 +1,24 @@
+# metadata-cora example device config (BinaryDeviceConfig).
+#
+# The bridge owns DDS discovery; this device just relay-subscribes to the
+# selected ROS topics, decodes the raw-CDR frames locally, and aggregates them
+# into a single latched RecordingMetadata snapshot.
+
+id = "metadata_cora"
+name = "metadata"
+driver = "metadata-cora"
+bus_root = "robot"
+
+[[channels]]
+channel_type = "camera_info_head_left"
+kind = "sensor"
+enabled = true
+cora_topic = "/robot/camera/head/left/camera_info"
+channel_kind = "camera_info"
+
+[[channels]]
+channel_type = "tf_static"
+kind = "sensor"
+enabled = true
+cora_topic = "/tf_static"
+channel_kind = "tf_static"

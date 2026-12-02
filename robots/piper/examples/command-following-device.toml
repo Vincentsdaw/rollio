@@ -1,0 +1,30 @@
+# 运动 IPC 配置；启动后先等待模式命令，不自动运动或使能。
+# limits_report 必须为已审核报告的绝对路径，运行时会重新查询并核对。
+driver = "piper"
+id = "can0"
+interface = "can0"
+bus_root = "piper"
+
+[motion]
+enabled = true
+limits_report = "/home/yeti/project/Rollio_VR-main/robots/piper/device-info.json"
+controller = "js"
+allow_enable = false
+
+[[channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "disabled"
+dof = 6
+publish_states = ["joint_position", "end_effector_pose"]
+control_frequency_hz = 200.0
+
+[[channels]]
+channel_type = "gripper"
+kind = "robot"
+enabled = true
+mode = "disabled"
+dof = 1
+publish_states = ["parallel_position"]
+control_frequency_hz = 200.0

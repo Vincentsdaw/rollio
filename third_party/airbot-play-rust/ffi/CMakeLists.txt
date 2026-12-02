@@ -1,0 +1,66 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(airbot_pinocchio_native LANGUAGES CXX)
+
+set(_airbot_root "${CMAKE_CURRENT_LIST_DIR}/..")
+
+# Default paths so configure survives CMake cache invalidation when CI
+# restores a stale target/ tree (compiler identity change drops -D args).
+if(NOT PINOCCHIO_SOURCE_DIR)
+  set(PINOCCHIO_SOURCE_DIR "${_airbot_root}/third_party/pinocchio")
+endif()
+set(PINOCCHIO_SOURCE_DIR "${PINOCCHIO_SOURCE_DIR}" CACHE PATH "Pinocchio source tree" FORCE)
+if(NOT EXISTS "${PINOCCHIO_SOURCE_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR "PINOCCHIO_SOURCE_DIR must point at third_party/pinocchio (got ${PINOCCHIO_SOURCE_DIR})")
+endif()
+
+if(NOT PINOCCHIO_DEP_PREFIX)
+  set(PINOCCHIO_DEP_PREFIX "/usr")
+endif()
+set(PINOCCHIO_DEP_PREFIX "${PINOCCHIO_DEP_PREFIX}" CACHE PATH "Pinocchio dependency prefix" FORCE)
+if(NOT PINOCCHIO_DEP_PREFIX)
+  message(FATAL_ERROR "PINOCCHIO_DEP_PREFIX must point at the dependency prefix")
+endif()
+
+if(NOT PINOCCHIO_DEP_LIBDIR)
+  if(CMAKE_LIBRARY_ARCHITECTURE)
+    set(PINOCCHIO_DEP_LIBDIR "${PINOCCHIO_DEP_PREFIX}/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+  else()
+    set(PINOCCHIO_DEP_LIBDIR "${PINOCCHIO_DEP_PREFIX}/lib")
+  endif()
+endif()
+set(PINOCCHIO_DEP_LIBDIR "${PINOCCHIO_DEP_LIBDIR}" CACHE PATH "Pinocchio dependency lib dir" FORCE)
+
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
+set(CMAKE_PREFIX_PATH "${PINOCCHIO_DEP_PREFIX};${PINOCCHIO_DEP_LIBDIR};${CMAKE_PREFIX_PATH}")
+set(CMAKE_BUILD_RPATH "${PINOCCHIO_DEP_LIBDIR}")
+set(CMAKE_INSTALL_RPATH "\$ORIGIN;${PINOCCHIO_DEP_LIBDIR}")
+
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_UTILS OFF CACHE BOOL "" FORCE)
+set(BUILD_PYTHON_INTERFACE OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_LIBPYTHON OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_SDF_SUPPORT OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_COLLISION_SUPPORT OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_AUTODIFF_SUPPORT OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_CODEGEN_SUPPORT OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_OPENMP_SUPPORT OFF CACHE BOOL "" FORCE)
+set(BUILD_WITH_EXTRA_SUPPORT OFF CACHE BOOL "" FORCE)
+set(INSTALL_DOCUMENTATION OFF CACHE BOOL "" FORCE)
+set(ENABLE_TEMPLATE_INSTANTIATION ON CACHE BOOL "" FORCE)
+
+set(PINOCCHIO_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/pinocchio-build")
+add_subdirectory("${PINOCCHIO_SOURCE_DIR}" "${PINOCCHIO_BINARY_DIR}")
+
+set(_airbot_runtime_rpath "\$ORIGIN;${PINOCCHIO_DEP_LIBDIR}")
+foreach(_target pinocchio_default pinocchio_parsers)
+  if(TARGET ${_target})
+    set_target_properties(
+      ${_target}
+      PROPERTIES BUILD_RPATH "${PINOCCHIO_DEP_LIBDIR}"
+                 INSTALL_RPATH "${_airbot_runtime_rpath}")
+  endif()
+endforeach()

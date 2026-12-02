@@ -1,0 +1,61 @@
+# AIRBOT Replay leader -> AIRBOT Play follower, direct six-joint mapping.
+# Replace the example PB/PZ serials with values reported by each driver probe.
+
+project_name = "airbot-replay-to-play"
+mode = "teleop"
+
+[episode]
+format = "mcap"
+fps = 30
+chunk_size = 1000
+
+[visualizer]
+port = 19090
+
+[[devices]]
+name = "replay"
+driver = "airbot-replay"
+id = "PB11C02532000180"
+bus_root = "replay"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "free-drive"
+dof = 6
+publish_states = ["joint_position", "end_effector_pose"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+
+[[devices]]
+name = "play"
+driver = "airbot-play"
+id = "PZ11C02532000180"
+bus_root = "play"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+
+[[pairings]]
+leader_device = "replay"
+leader_channel_type = "arm"
+follower_device = "play"
+follower_channel_type = "arm"
+mapping = "direct-joint"
+leader_state = "joint_position"
+follower_command = "joint_position"
+joint_index_map = [0, 1, 2, 3, 4, 5]
+joint_scales = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+ruckig_smoothing_enabled = false
+
+[storage]
+backend = "local"
+output_path = "./output"

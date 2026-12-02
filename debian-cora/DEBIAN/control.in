@@ -1,0 +1,20 @@
+Package: rollio-cora
+Version: @DEB_VERSION@
+Architecture: @DEB_ARCH@
+Maintainer: Rollio Maintainers <rollio@localhost>
+Section: video
+Priority: optional
+Depends: rollio (= @DEB_VERSION@), @CORA_SDK_DEPENDS@
+Breaks: rollio (<< @DEB_VERSION@)
+Replaces: rollio (<= @DEB_VERSION@)
+Description: Rollio Cora device bridge support
+ Ships the single Cora DDS bridge (rollio-cora-bridge) plus the
+ Rollio Cora-family device binaries that relay through it:
+ rollio-device-camera-cora, rollio-device-imu-cora,
+ rollio-device-tactile-cora, rollio-device-gripper-cora,
+ rollio-device-metadata-cora, and rollio-device-button-cora.
+ The Cora SDK runtime is not vendored in this package; the exact build-time
+ cora-sdk package dependency provides it under /opt/cora. The command wrappers
+ put /opt/cora/lib before /opt/robot_app/lib and preload the SDK's
+ Cora/Fast-DDS libraries, so a ROS environment cannot select an incompatible
+ ABI.

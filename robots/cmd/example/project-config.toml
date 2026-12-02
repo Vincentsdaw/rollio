@@ -1,0 +1,220 @@
+# Project config: 2 pseudo cameras + 2 pseudo arms + 1 cmd device.
+# The cmd device acts as the leader; teleop-router forwards its state
+# (driven by an algorithm over WebSocket) as commands to the pseudo arms.
+#
+# Run with:  cargo run -p rollio -- collect --config robots/cmd/example/project-config.toml
+# Then connect a client:  uv run robots/cmd/example/policy_client.py --url ws://localhost:9100
+
+project_name = "cmd-test"
+mode = "teleop"
+
+[episode]
+format = "lerobot-v2.1"
+fps = 30
+chunk_size = 1000
+
+[controller]
+shutdown_timeout_ms = 3000
+child_poll_interval_ms = 100
+
+[visualizer]
+port = 19090
+
+[storage]
+backend = "local"
+output_path = "./output"
+queue_size = 32
+
+# -----------------------------------------------------------------------------
+# Pseudo cameras (H.264 source for the algorithm)
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "front_cam"
+driver = "pseudo"
+id = "pseudo_camera_0"
+bus_root = "front_cam"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+name = "front_cam"
+channel_label = "Front Camera"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+
+[[devices]]
+name = "wrist_cam"
+driver = "pseudo"
+id = "pseudo_camera_1"
+bus_root = "wrist_cam"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+name = "wrist_cam"
+channel_label = "Wrist Camera"
+publish_states = []
+recorded_states = []
+preview_enabled = true
+record_enabled = true
+
+[devices.channels.profile]
+width = 640
+height = 480
+fps = 30
+pixel_format = "h264-annex-b"
+
+# -----------------------------------------------------------------------------
+# Pseudo arms (followers — receive commands from teleop-router)
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "left_arm"
+driver = "pseudo"
+id = "pseudo_robot_0_dof_6"
+bus_root = "left_arm"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+name = "left_arm"
+channel_label = "Left Arm"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+preview_enabled = true
+record_enabled = true
+
+[[devices]]
+name = "right_arm"
+driver = "pseudo"
+id = "pseudo_robot_1_dof_6"
+bus_root = "right_arm"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+name = "right_arm"
+channel_label = "Right Arm"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+preview_enabled = true
+record_enabled = true
+
+# -----------------------------------------------------------------------------
+# Cmd device (leader — driven by remote algorithm over WebSocket)
+# -----------------------------------------------------------------------------
+[[devices]]
+name = "policy"
+driver = "cmd"
+id = "virtual_0"
+bus_root = "policy"
+
+[[devices.channels]]
+channel_type = "left_arm"
+kind = "robot"
+enabled = true
+name = "policy_left"
+channel_label = "Policy Left Arm"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = []
+control_frequency_hz = 10.0
+preview_enabled = true
+record_enabled = false
+
+[[devices.channels]]
+channel_type = "right_arm"
+kind = "robot"
+enabled = true
+name = "policy_right"
+channel_label = "Policy Right Arm"
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = []
+control_frequency_hz = 10.0
+preview_enabled = true
+record_enabled = false
+
+[devices.websocket]
+listen = "0.0.0.0:9100"
+max_clients = 4
+
+[[devices.observations]]
+device = "front_cam"
+channel_type = "color"
+kind = "camera"
+bus_root = "front_cam"
+stream = "preview"
+
+[[devices.observations]]
+device = "wrist_cam"
+channel_type = "color"
+kind = "camera"
+bus_root = "wrist_cam"
+stream = "preview"
+
+[[devices.observations]]
+device = "left_arm"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+bus_root = "left_arm"
+
+[[devices.observations]]
+device = "right_arm"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+bus_root = "right_arm"
+
+# -----------------------------------------------------------------------------
+# Teleop pairings: policy (leader) → pseudo arms (followers)
+# -----------------------------------------------------------------------------
+[[pairings]]
+leader_device = "policy"
+leader_channel_type = "left_arm"
+follower_device = "left_arm"
+follower_channel_type = "arm"
+mapping = "direct-joint"
+leader_state = "joint_position"
+follower_command = "joint_position"
+joint_index_map = [0, 1, 2, 3, 4, 5]
+joint_scales = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+[[pairings]]
+leader_device = "policy"
+leader_channel_type = "right_arm"
+follower_device = "right_arm"
+follower_channel_type = "arm"
+mapping = "direct-joint"
+leader_state = "joint_position"
+follower_command = "joint_position"
+joint_index_map = [0, 1, 2, 3, 4, 5]
+joint_scales = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]

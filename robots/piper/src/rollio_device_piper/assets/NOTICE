@@ -1,0 +1,10 @@
+PiPER ROS model, redistributed unchanged under the accompanying MIT license.
+Repository: https://github.com/agilexrobotics/piper_ros
+Revision: ac41fcbcdda598f01b51cf6175ed9a24d0dacadc (noetic)
+Path: src/piper_description/urdf/piper_no_gripper_description.urdf
+SHA256: 555f61b6d6ec6950d87269798b3f34552387fcf8c31234660827f5c6743a9c66
+
+This is the modern (S-V1.6-3 and later) six-axis model. The FK endpoint is
+base_link -> link6, without gripper or any user-defined TCP transformation.
+The mesh references are retained but not loaded. URDF effort/velocity/angle
+limits and inertia are not validated hardware motion or MIT parameters.

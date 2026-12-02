@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONHOME="$root/python"
+unset PYTHONPATH LD_LIBRARY_PATH
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
+export PATH="$root/bin:$PATH"
+export ROLLIO_SHARE_DIR="$root/share"
+export ROLLIO_BFBS_DIR="$root/share/bfbs"
+export ROLLIO_STATE_DIR="$root/.runtime/state"
+export ROLLIO_LOG_DIR="$root/logs"
+exec "$root/python/bin/python3.11" "$root/bundle.py" "$@"

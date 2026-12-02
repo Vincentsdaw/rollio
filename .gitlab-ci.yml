@@ -1,0 +1,201 @@
+stages:
+  - precommit
+  - package
+  - release
+
+variables:
+  BUILD_TYPE: release
+  # Full history + tags so `build.py version` (git describe) resolves dev
+  # versions on branches; release versions come from CI_COMMIT_TAG.
+  GIT_DEPTH: 0
+  GIT_SUBMODULE_STRATEGY: none
+  GIT_SUBMODULE_UPDATE_FLAGS: "--force --jobs 4"
+  GIT_SUBMODULE_FORCE_HTTPS: "true"
+  # Single unified builder image -- also the devcontainer base
+  # (.devcontainer/devcontainer.json). Toolchain-only: amd64 native +
+  # arm64 cross; the arm64 target links an external rootfs.
+  CI_IMAGE: "registry.jihulab.com/discoverrobotics/s2-restricted/data-factory/rollio/ci-build:2.0.2"
+  # Keep crate downloads inside the project dir so GitLab can cache them.
+  CARGO_HOME: "${CI_PROJECT_DIR}/.cargo"
+
+default:
+  image:
+    name: "$CI_IMAGE"
+    entrypoint: [""]
+  before_script:
+    - !reference [.setup, before_script]
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+    - when: never
+
+.branch_or_tag_rules:
+  tags:
+    - is0001
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+# Shared setup: clear legacy image registry overrides, check out submodules,
+# and fetch tags for git-describe. Referenced by the default before_script so
+# every build job runs it.
+.setup:
+  before_script:
+    # ci-build:2.0.2 predates the upstream-default Dockerfile. Clear its baked
+    # package-manager variables until the image is rebuilt from this revision.
+    - unset PIP_INDEX_URL UV_INDEX_URL UV_DEFAULT_INDEX npm_config_registry RUSTUP_DIST_SERVER RUSTUP_UPDATE_ROOT
+    - ': "${SUBMODULE_GIT_USER:?SUBMODULE_GIT_USER is required for submodule checkout}"'
+    - ': "${SUBMODULE_GIT_TOKEN:?SUBMODULE_GIT_TOKEN is required for submodule checkout}"'
+    - gitlab_auth_prefix="${CI_SERVER_PROTOCOL:-https}://${SUBMODULE_GIT_USER}:${SUBMODULE_GIT_TOKEN}@${CI_SERVER_FQDN}/"
+    - git config --global --add "url.${gitlab_auth_prefix}.insteadOf" "https://${CI_SERVER_FQDN}/"
+    - git config --global --add "url.${gitlab_auth_prefix}.insteadOf" "git@${CI_SERVER_FQDN}:"
+    - git config --global --add "url.${gitlab_auth_prefix}.insteadOf" "ssh://git@${CI_SERVER_FQDN}/"
+    - git fetch --tags --force || true
+    - git submodule sync --recursive
+    - git submodule update --init --recursive --force --depth 20 --jobs 4
+    # Crate downloads cache here; Cargo uses its default crates.io source.
+    - mkdir -p "${CARGO_HOME}"
+    - | # ensure qemu-aarch64 binfmt registration
+      set -eu
+
+      echo "=== ensure binfmt_misc is mounted in CI container ==="
+      if ! grep -q ' /proc/sys/fs/binfmt_misc ' /proc/self/mountinfo; then
+        mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+      fi
+
+      echo "=== validate qemu-aarch64 binfmt registration ==="
+      test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+      cat /proc/sys/fs/binfmt_misc/qemu-aarch64
+      grep -q '^enabled$' /proc/sys/fs/binfmt_misc/qemu-aarch64
+      grep -q '^flags: .*F' /proc/sys/fs/binfmt_misc/qemu-aarch64
+
+# Cargo incremental + registry cache. One shared CARGO_TARGET_DIR (target/)
+# now holds every workspace's output, so the cache paths collapse to target/
+# + .cargo/. Key is Cargo.lock + prebuilt/cargo-cache-key-{arch} (GitLab allows
+# at most two key files). Bump that fingerprint when cora-sdk debs or vendored
+# native patches change; amd64 and arm64 use separate keys. Stale cmake-rs
+# caches for Cora/airbot are purged inside build.py only when the SDK deb or
+# vendored patches actually change — do not blanket-delete target/build/* in CI
+# or the cache never warms those crates.
+.cargo_cache_paths: &cargo_cache_paths
+  - target/
+  - .cargo/
+
+.cargo_cache_key_files_amd64: &cargo_cache_key_files_amd64
+  - Cargo.lock
+  - prebuilt/cargo-cache-key-amd64
+
+.cargo_cache_key_files_arm64: &cargo_cache_key_files_arm64
+  - Cargo.lock
+  - prebuilt/cargo-cache-key-arm64
+
+.cargo_cache_amd64:
+  cache:
+    - key:
+        prefix: cargo-amd64
+        files: *cargo_cache_key_files_amd64
+      paths: *cargo_cache_paths
+
+.cargo_cache_arm64:
+  cache:
+    - key:
+        prefix: cargo-arm64
+        files: *cargo_cache_key_files_arm64
+      paths: *cargo_cache_paths
+
+# Single profile (release) is shared across the whole pipeline: pre_commit runs
+# the release clippy/test (via the pre-commit hooks calling build.py), which
+# warms target/ for the package job through the cache.
+pre_commit:
+  stage: precommit
+  extends:
+    - .branch_or_tag_rules
+  variables:
+    PRE_COMMIT_HOME: "${CI_PROJECT_DIR}/.cache/pre-commit"
+  cache:
+    - key:
+        files:
+          - .pre-commit-config.yaml
+      paths:
+        - .cache/pre-commit
+    # Pull only: pre_commit builds target/ but a push here would replace the
+    # fuller package-job cache with a partial archive.
+    - key:
+        prefix: cargo-amd64
+        files: *cargo_cache_key_files_amd64
+      paths: *cargo_cache_paths
+      policy: pull
+  script:
+    - rm -rf dist ci-artifacts
+    - python3 build.py sysroot
+    - pre-commit --version
+    - pre-commit run --all-files --hook-stage pre-push
+
+package_amd64:
+  stage: package
+  extends:
+    - .branch_or_tag_rules
+    - .cargo_cache_amd64
+  needs:
+    - job: pre_commit
+      artifacts: false
+  script:
+    - rm -rf dist ci-artifacts
+    - python3 build.py build --release
+    - python3 build.py package --release
+    - mkdir -p ci-artifacts/amd64
+    - cp dist/*.deb dist/*.whl ci-artifacts/amd64/
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - ci-artifacts/amd64/*.deb
+      - ci-artifacts/amd64/*.whl
+
+package_arm64:
+  stage: package
+  extends:
+    - .branch_or_tag_rules
+    - .cargo_cache_arm64
+  needs:
+    - job: pre_commit
+      artifacts: false
+  variables:
+    # External jammy/X5 rootfs used as the arm64 cross sysroot + shlibdeps
+    # chroot. Provide a real rootfs via a CI variable; `build.py sysroot
+    # --arch arm64` layers the prebuilt device debs (dr-system-jammy, cora) on
+    # top. See packaging.md / .devcontainer/README.md.
+    ROLLIO_ARM64_SYSROOT: "${CI_PROJECT_DIR}/.sysroot/aarch64-linux-gnu"
+  script:
+    - rm -rf dist ci-artifacts
+    - python3 build.py sysroot --arch arm64
+    - python3 build.py build --release --arch arm64
+    - python3 build.py package --release --arch arm64
+    - mkdir -p ci-artifacts/arm64
+    - cp dist/*.deb dist/*.whl ci-artifacts/arm64/
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - ci-artifacts/arm64/*.deb
+      - ci-artifacts/arm64/*.whl
+
+release_packages:
+  stage: release
+  image:
+    name: "$CI_IMAGE"
+    entrypoint: [""]
+  tags:
+    - is0001
+  needs:
+    - job: pre_commit
+      artifacts: false
+    - job: package_amd64
+      artifacts: true
+    - job: package_arm64
+      artifacts: true
+  rules:
+    - if: '$CI_COMMIT_TAG'
+  before_script: []
+  script:
+    - python3 scripts/ci_publish_gitlab_release.py

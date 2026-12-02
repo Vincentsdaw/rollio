@@ -1,0 +1,1293 @@
+//! Per-channel subpanel state machine + field-edit handlers.
+//!
+//! Step 1's `s` key opens a modal overlay rendered by the Ink UI that
+//! edits the focused channel's per-channel fields:
+//!
+//!   * For every channel: the three Bool flags (`enabled`,
+//!     `preview_enabled`, `record_enabled`) and the channel name.
+//!   * For camera channels: `profile` cycle (reuses
+//!     `cycle_device_profile`), and the `record` / `preview_settings`
+//!     blocks (later — currently the wizard inherits per-channel
+//!     defaults from `ChannelRecordConfig::default()` /
+//!     `ChannelPreviewConfig::default()` until the operator opts in).
+//!   * For robot channels: `mode` cycle (reuses `cycle_robot_mode`),
+//!     `publish_states` / `recorded_states` multiselect (reuses
+//!     `toggle_publish_state` / `toggle_recorded_state`).
+//!
+//! The subpanel is intentionally lightweight on the controller side —
+//! it tracks just the target channel name and exposes handlers the
+//! dispatcher routes to. The Ink UI owns cursor position, draft text,
+//! and modal rendering.
+
+use super::state::{rotate_index, AvailableDevice, SetupSession};
+use crate::runtime_paths::default_device_executable_name;
+use rollio_device_cmd_core::{SupportedChannelType, DRIVER_CMD, DRIVER_CMD_NATIVE};
+use rollio_types::config::{
+    BinaryDeviceConfig, CameraChannelProfile, ChannelCommandDefaults, ChannelPreviewConfig,
+    ChannelRecordConfig, ChromaSubsampling, DeviceChannelConfigV2, DeviceType,
+    DirectJointCompatibility, EncoderBackend, EncoderCodec, EncoderColorSpace, PreviewOutputMode,
+    RobotMode, RobotStateKind,
+};
+use rollio_types::messages::PixelFormat;
+use std::error::Error;
+
+/// Cycle list for `ChannelRecordConfig::video_codec` / `color_codec`.
+/// Covers every variant of `EncoderCodec` the rollio-encoder crate
+/// can emit for an RGB / IR stream. `Rvl` is intentionally excluded:
+/// it's depth-only and the libav encoder rejects non-depth16 frames,
+/// so cycling onto it for a color channel would trip validation.
+const RECORD_VIDEO_CODECS: &[EncoderCodec] = &[
+    EncoderCodec::H264,
+    EncoderCodec::H265,
+    EncoderCodec::Av1,
+    EncoderCodec::Mjpg,
+];
+
+/// Cycle list for `ChannelRecordConfig::depth_codec`. RVL is the only
+/// supported depth codec today — the libav depth backends were a
+/// planned alternative but never wired through the depth backend
+/// registry, so we deliberately expose just the single option. The
+/// subpanel UI renders this field as read-only ("rvl only"), but
+/// keeping a one-element list here means an `h`/`l` press is a
+/// no-op rather than dispatching to an arm that doesn't exist.
+const RECORD_DEPTH_CODECS: &[EncoderCodec] = &[EncoderCodec::Rvl];
+
+/// Cycle list for `ChannelRecordConfig::backend` / `video_backend` /
+/// `depth_backend`. `Auto` is intentionally first so a freshly-saved
+/// config doesn't pin the encoder to one host's hardware lineup;
+/// `HorizonX5` is included so operators on aarch64 boards running
+/// the Horizon BSP can route through the hardware VPU.
+const RECORD_BACKENDS: &[EncoderBackend] = &[
+    EncoderBackend::Auto,
+    EncoderBackend::Cpu,
+    EncoderBackend::Nvidia,
+    EncoderBackend::Vaapi,
+    EncoderBackend::Passthrough,
+    EncoderBackend::HorizonX5,
+];
+
+const RECORD_CHROMA_SUBSAMPLINGS: &[ChromaSubsampling] =
+    &[ChromaSubsampling::S422, ChromaSubsampling::S420];
+
+const RECORD_BIT_DEPTHS: &[u8] = &[8, 10];
+
+/// Cycle list for `ChannelRecordConfig::preset`. Mirrors the legacy
+/// `cycle_encoder_preset` options — the standard x264 / x265 / NVENC
+/// preset names plus `None` (= libav default). Operators don't
+/// generally type these by hand; cycling through the canonical list
+/// is friendlier than asking for a free-form string.
+const RECORD_PRESETS: &[Option<&str>] = &[
+    None,
+    Some("ultrafast"),
+    Some("veryfast"),
+    Some("fast"),
+    Some("medium"),
+    Some("slow"),
+    Some("slower"),
+    Some("veryslow"),
+];
+
+const RECORD_COLOR_SPACES: &[EncoderColorSpace] = &[
+    EncoderColorSpace::Auto,
+    EncoderColorSpace::Bt709Limited,
+    EncoderColorSpace::Bt601Limited,
+];
+
+const PREVIEW_OUTPUT_MODES: &[PreviewOutputMode] =
+    &[PreviewOutputMode::Jpeg, PreviewOutputMode::Encoded];
+
+impl SetupSession {
+    /// Open the subpanel for the named available_device row. Returns
+    /// false (and leaves state unchanged) when the name doesn't match a
+    /// known row. Returning true here triggers a state push so the Ink
+    /// UI sees `subpanel_target` populated and renders the modal.
+    pub(super) fn open_subpanel(&mut self, name: &str) -> bool {
+        if self.available_device(name).is_none() {
+            return false;
+        }
+        if self.subpanel_target_name.as_deref() == Some(name) {
+            return false;
+        }
+        self.subpanel_target_name = Some(name.to_owned());
+        true
+    }
+
+    /// Close the subpanel. Returns true when there was a panel to close
+    /// so the dispatcher knows to re-publish state.
+    pub(super) fn close_subpanel(&mut self) -> bool {
+        self.subpanel_target_name.take().is_some()
+    }
+
+    /// V1 add-device flow: opening the picker is currently equivalent
+    /// to pressing the "pseudo camera" option, since pseudo camera is
+    /// the only add affordance fully wired up. The full picker that
+    /// asks (pseudo camera | pseudo robot | command device stub) lands
+    /// in a follow-up; for now, `a` adds one default pseudo camera
+    /// each time it's pressed.
+    pub(super) fn open_add_picker(&mut self) -> bool {
+        match self.add_pseudo_camera() {
+            Ok(true) => true,
+            Ok(false) => false,
+            Err(error) => {
+                self.message = Some(format!("Could not add pseudo camera: {error}"));
+                true
+            }
+        }
+    }
+
+    /// Append a fresh pseudo camera to the project + the available
+    /// device list, using safe defaults (`640x480 @ 30 fps rgb24`). The
+    /// pseudo driver accepts arbitrary unique ids; we generate one by
+    /// scanning existing pseudo devices and picking the next index.
+    /// Returns true on success so the dispatcher publishes the
+    /// updated state.
+    pub(super) fn add_pseudo_camera(&mut self) -> Result<bool, Box<dyn Error>> {
+        let suffix = self.next_pseudo_id_index("pseudo_camera");
+        let id = format!("pseudo_camera_{suffix}");
+        let display = format!("Pseudo Camera {suffix}");
+        let channel = DeviceChannelConfigV2 {
+            channel_type: "color".to_owned(),
+            kind: DeviceType::Camera,
+            enabled: true,
+            name: Some(id.clone()),
+            channel_label: Some(display.clone()),
+            mode: None,
+            dof: None,
+            publish_states: Vec::new(),
+            recorded_states: None,
+            control_frequency_hz: None,
+            profile: Some(CameraChannelProfile {
+                width: 640,
+                height: 480,
+                fps: 30,
+                pixel_format: PixelFormat::Rgb24,
+                native_pixel_format: None,
+                mjpeg_quality: None,
+                h264_bitrate_bps: None,
+                h264_gop: None,
+                h264_preset: None,
+                h264_tune: None,
+                h264_profile: None,
+            }),
+            preview_enabled: true,
+            record_enabled: true,
+            convert_to_bgr8: false,
+            passthrough_idr_synthesis: false,
+            record: None,
+            preview_settings: None,
+            command_defaults: ChannelCommandDefaults::default(),
+            value_limits: Vec::new(),
+            motion_limits: Default::default(),
+            direct_joint_compatibility: DirectJointCompatibility::default(),
+            supported_commands: Vec::new(),
+            publish_sensors: Vec::new(),
+            sample_rate_hz: None,
+            sensor_shape_hints: Default::default(),
+            extra: toml::Table::new(),
+        };
+        let mut extra = toml::Table::new();
+        extra.insert("transport".into(), toml::Value::String("simulated".into()));
+        let device = BinaryDeviceConfig {
+            name: id.clone(),
+            executable: Some(default_device_executable_name("pseudo")),
+            driver: "pseudo".to_owned(),
+            id: id.clone(),
+            bus_root: id.clone(),
+            dds_domain_id: None,
+            dds_shm_segment_size: None,
+            dds_callback_threads: None,
+            channels: vec![channel.clone()],
+            extra,
+        };
+        let available_name = format!("camera|pseudo|{}|color|-", id);
+        let available = AvailableDevice {
+            name: available_name,
+            display_name: display.clone(),
+            device_type: DeviceType::Camera,
+            driver: "pseudo".to_owned(),
+            id: id.clone(),
+            camera_profiles: Vec::new(),
+            supported_modes: Vec::new(),
+            supported_states: Vec::new(),
+            supported_commands: Vec::new(),
+            direct_joint_compatibility: DirectJointCompatibility::default(),
+            current: device.clone(),
+        };
+        let snapshot_devices = self.config.devices.clone();
+        let snapshot_available = self.available_devices.clone();
+        self.config.devices.push(device);
+        self.available_devices.push(available);
+        if let Err(error) = self.config.validate() {
+            self.config.devices = snapshot_devices;
+            self.available_devices = snapshot_available;
+            self.message = Some(format!("Pseudo camera rejected by validator: {error}"));
+            return Ok(false);
+        }
+        self.message = Some(format!("Added pseudo camera {id}."));
+        Ok(true)
+    }
+
+    /// Append a fresh 6-DOF pseudo robot arm. Mirrors
+    /// `add_pseudo_camera` for the robot side: hard-coded sensible
+    /// defaults today, full picker that asks for dof lands later.
+    pub(super) fn add_pseudo_robot(&mut self) -> Result<bool, Box<dyn Error>> {
+        let suffix = self.next_pseudo_id_index("pseudo_robot");
+        let id = format!("pseudo_robot_{suffix}_dof_6");
+        let display = format!("Pseudo Robot {suffix}");
+        let channel = DeviceChannelConfigV2 {
+            channel_type: "arm".to_owned(),
+            kind: DeviceType::Robot,
+            enabled: true,
+            name: Some(id.clone()),
+            channel_label: Some(display.clone()),
+            mode: Some(RobotMode::FreeDrive),
+            dof: Some(6),
+            publish_states: vec![
+                RobotStateKind::JointPosition,
+                RobotStateKind::JointVelocity,
+                RobotStateKind::JointEffort,
+            ],
+            recorded_states: Some(vec![
+                RobotStateKind::JointPosition,
+                RobotStateKind::JointVelocity,
+                RobotStateKind::JointEffort,
+            ]),
+            control_frequency_hz: Some(60.0),
+            profile: None,
+            preview_enabled: true,
+            record_enabled: true,
+            convert_to_bgr8: false,
+            passthrough_idr_synthesis: false,
+            record: None,
+            preview_settings: None,
+            command_defaults: ChannelCommandDefaults::default(),
+            value_limits: Vec::new(),
+            motion_limits: Default::default(),
+            direct_joint_compatibility: DirectJointCompatibility::default(),
+            supported_commands: Vec::new(),
+            publish_sensors: Vec::new(),
+            sample_rate_hz: None,
+            sensor_shape_hints: Default::default(),
+            extra: toml::Table::new(),
+        };
+        let mut extra = toml::Table::new();
+        extra.insert("transport".into(), toml::Value::String("simulated".into()));
+        let device = BinaryDeviceConfig {
+            name: id.clone(),
+            executable: Some(default_device_executable_name("pseudo")),
+            driver: "pseudo".to_owned(),
+            id: id.clone(),
+            bus_root: id.clone(),
+            dds_domain_id: None,
+            dds_shm_segment_size: None,
+            dds_callback_threads: None,
+            channels: vec![channel.clone()],
+            extra,
+        };
+        let available = AvailableDevice {
+            name: format!("robot|pseudo|{}|arm|-", id),
+            display_name: display.clone(),
+            device_type: DeviceType::Robot,
+            driver: "pseudo".to_owned(),
+            id: id.clone(),
+            camera_profiles: Vec::new(),
+            supported_modes: vec![RobotMode::FreeDrive, RobotMode::CommandFollowing],
+            supported_states: vec![
+                RobotStateKind::JointPosition,
+                RobotStateKind::JointVelocity,
+                RobotStateKind::JointEffort,
+            ],
+            supported_commands: Vec::new(),
+            direct_joint_compatibility: DirectJointCompatibility::default(),
+            current: device.clone(),
+        };
+        let snapshot_devices = self.config.devices.clone();
+        let snapshot_available = self.available_devices.clone();
+        self.config.devices.push(device);
+        self.available_devices.push(available);
+        if let Err(error) = self.config.validate() {
+            self.config.devices = snapshot_devices;
+            self.available_devices = snapshot_available;
+            self.message = Some(format!("Pseudo robot rejected by validator: {error}"));
+            return Ok(false);
+        }
+        self.message = Some(format!("Added pseudo robot {id}."));
+        Ok(true)
+    }
+
+    /// Append a "cmd" device — the virtual bridge that exposes a WebSocket
+    /// interface for the algorithm. Observation sources are added per-device
+    /// via the channel subpanel (`s` key) after the device is created.
+    pub(super) fn add_command_device(&mut self) -> Result<bool, Box<dyn Error>> {
+        self.add_cmd_family_device("cmd", "Cmd Device")
+    }
+
+    /// Append a "cmd-native" device — identical configuration shape, but the
+    /// algorithm talks to the daemon over plain iceoryx2 topics (and the
+    /// daemon publishes a `{bus_root}/manifest` topic that the
+    /// `rollio-policy-client` Python wheel subscribes to).
+    pub(super) fn add_command_device_native(&mut self) -> Result<bool, Box<dyn Error>> {
+        self.add_cmd_family_device("cmd-native", "Cmd Native Device")
+    }
+
+    fn add_cmd_family_device(
+        &mut self,
+        driver: &str,
+        label_prefix: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let suffix = self.next_pseudo_id_index(driver);
+        let id = format!("{driver}_{suffix}");
+        let display = format!("{label_prefix} {suffix}");
+        let default_type = SupportedChannelType::Joint;
+        let channel = DeviceChannelConfigV2 {
+            channel_type: default_type.as_str().to_owned(),
+            kind: DeviceType::Robot,
+            enabled: true,
+            name: Some(id.clone()),
+            channel_label: Some(display.clone()),
+            mode: Some(RobotMode::CommandFollowing),
+            dof: Some(6),
+            publish_states: vec![default_type.publish_state_kind()],
+            recorded_states: Some(Vec::new()),
+            control_frequency_hz: Some(10.0),
+            profile: None,
+            preview_enabled: true,
+            record_enabled: false,
+            convert_to_bgr8: false,
+            passthrough_idr_synthesis: false,
+            record: None,
+            preview_settings: None,
+            command_defaults: ChannelCommandDefaults::default(),
+            value_limits: Vec::new(),
+            motion_limits: Default::default(),
+            direct_joint_compatibility: default_type.direct_joint_compatibility(),
+            supported_commands: Vec::new(),
+            publish_sensors: Vec::new(),
+            sample_rate_hz: None,
+            sensor_shape_hints: Default::default(),
+            extra: toml::Table::new(),
+        };
+        let device = BinaryDeviceConfig {
+            name: id.clone(),
+            executable: Some(default_device_executable_name(driver)),
+            driver: driver.to_owned(),
+            id: id.clone(),
+            bus_root: id.clone(),
+            dds_domain_id: None,
+            dds_shm_segment_size: None,
+            dds_callback_threads: None,
+            channels: vec![channel.clone()],
+            extra: toml::Table::new(),
+        };
+        let available = AvailableDevice {
+            name: format!("robot|{driver}|{}|{}|-", id, default_type.as_str()),
+            display_name: display.clone(),
+            device_type: DeviceType::Robot,
+            driver: driver.to_owned(),
+            id: id.clone(),
+            camera_profiles: Vec::new(),
+            supported_modes: vec![RobotMode::CommandFollowing],
+            supported_states: Vec::new(),
+            supported_commands: Vec::new(),
+            direct_joint_compatibility: default_type.direct_joint_compatibility(),
+            current: device.clone(),
+        };
+        let snapshot_devices = self.config.devices.clone();
+        let snapshot_available = self.available_devices.clone();
+        self.config.devices.push(device);
+        self.available_devices.push(available);
+        if let Err(error) = self.config.validate() {
+            self.config.devices = snapshot_devices;
+            self.available_devices = snapshot_available;
+            self.message = Some(format!("{label_prefix} rejected: {error}"));
+            return Ok(false);
+        }
+        self.message = Some(format!(
+            "Added {driver} device {id} — press `s` to choose observation channels."
+        ));
+        Ok(true)
+    }
+
+    /// Pick the next integer suffix for a generated pseudo / command
+    /// device id (e.g. `pseudo_camera_3` when ids 0..=2 already exist).
+    /// Scans `self.config.devices` for any id starting with `{prefix}_`
+    /// and parses the trailing digits; returns max + 1, falling back
+    /// to 0 when no matches exist.
+    fn next_pseudo_id_index(&self, prefix: &str) -> u32 {
+        let prefix_with_sep = format!("{prefix}_");
+        let mut next: u32 = 0;
+        for device in &self.config.devices {
+            if let Some(rest) = device.id.strip_prefix(&prefix_with_sep) {
+                let head: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(n) = head.parse::<u32>() {
+                    next = next.max(n + 1);
+                }
+            }
+        }
+        next
+    }
+
+    /// Toggle the focused channel's `preview_enabled` flag. The
+    /// corresponding preview encoder process is spawned (or skipped)
+    /// the next time the preview runtime starts. Validates the
+    /// project to keep the toggle from violating any cross-field
+    /// invariant (e.g. robot channels rejecting `preview_enabled =
+    /// false` in some driver schemas). Mirrors the new value into
+    /// the AvailableDevice snapshot so the Ink subpanel UI sees the
+    /// change on the next state publish.
+    pub(super) fn subpanel_toggle_preview_enabled(
+        &mut self,
+        name: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        let channel = &mut self.config.devices[device_index].channels[channel_index];
+        let previous = channel.preview_enabled;
+        channel.preview_enabled = !previous;
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index].preview_enabled = previous;
+            self.message = Some(format!("preview_enabled toggle rejected: {error}"));
+            return Ok(false);
+        }
+        let new_value = self.config.devices[device_index].channels[channel_index].preview_enabled;
+        if let Some(available) = self.available_device_mut(name) {
+            if let Some(channel) = available.current.channels.first_mut() {
+                channel.preview_enabled = new_value;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Toggle the focused channel's `record_enabled` flag. Recording
+    /// is skipped when false; the channel still appears on the bus
+    /// (frames published) but the recording encoder doesn't write
+    /// packets to disk during an episode. Mirrors into the
+    /// AvailableDevice snapshot for the same reason as
+    /// `subpanel_toggle_preview_enabled`.
+    pub(super) fn subpanel_toggle_record_enabled(
+        &mut self,
+        name: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        let channel = &mut self.config.devices[device_index].channels[channel_index];
+        let previous = channel.record_enabled;
+        channel.record_enabled = !previous;
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index].record_enabled = previous;
+            self.message = Some(format!("record_enabled toggle rejected: {error}"));
+            return Ok(false);
+        }
+        let new_value = self.config.devices[device_index].channels[channel_index].record_enabled;
+        if let Some(available) = self.available_device_mut(name) {
+            if let Some(channel) = available.current.channels.first_mut() {
+                channel.record_enabled = new_value;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Toggle the focused channel's `enabled` flag. When false the
+    /// channel is configured but the device process never subscribes
+    /// it (runtime filters on `channel.enabled`), so no frames are
+    /// relayed or forwarded — distinct from `record_enabled`/
+    /// `preview_enabled`, which keep the stream live but drop the
+    /// recording or preview encoder. Validates and rolls back on a
+    /// cross-field invariant violation, then mirrors into the
+    /// AvailableDevice snapshot like the sibling toggles.
+    pub(super) fn subpanel_toggle_enabled(&mut self, name: &str) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        let channel = &mut self.config.devices[device_index].channels[channel_index];
+        let previous = channel.enabled;
+        channel.enabled = !previous;
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index].enabled = previous;
+            self.message = Some(format!("enabled toggle rejected: {error}"));
+            return Ok(false);
+        }
+        let new_value = self.config.devices[device_index].channels[channel_index].enabled;
+        if let Some(available) = self.available_device_mut(name) {
+            if let Some(channel) = available.current.channels.first_mut() {
+                channel.enabled = new_value;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Cycle the focused channel's primary domain field with the
+    /// `h`/`l` keys: camera channels cycle the capture `profile`
+    /// (delegates to `cycle_device_profile`), robot channels cycle
+    /// `mode` (delegates to `cycle_robot_mode`). Channel kind is
+    /// taken from the available_device snapshot.
+    pub(super) fn subpanel_cycle_primary(
+        &mut self,
+        name: &str,
+        delta: i32,
+    ) -> Result<bool, Box<dyn Error>> {
+        let kind = match self.available_device(name) {
+            Some(available) => available.device_type,
+            None => return Ok(false),
+        };
+        match kind {
+            DeviceType::Camera => self.cycle_device_profile(name, delta),
+            DeviceType::Robot => self.cycle_robot_mode(name, delta),
+            DeviceType::Sensor => Ok(false),
+        }
+    }
+
+    /// Cycle one knob inside the focused camera channel's
+    /// `[devices.channels.record]` block. `field` identifies the
+    /// knob — codec, backend, chroma_subsampling, bit_depth, color_space.
+    /// The record block is materialized (`Some(default)`) on first
+    /// edit so the operator doesn't have to manually write the block
+    /// before they can tune it. On validation failure we restore the
+    /// channel snapshot taken before the mutation, so a rejected
+    /// cycle never leaves the wizard in a half-mutated state.
+    pub(super) fn subpanel_cycle_record_field(
+        &mut self,
+        name: &str,
+        field: &str,
+        delta: i32,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        if self.config.devices[device_index].channels[channel_index].kind != DeviceType::Camera {
+            return Ok(false);
+        }
+        let snapshot = self.config.devices[device_index].channels[channel_index].clone();
+        ensure_record_block(&mut self.config.devices[device_index].channels[channel_index]);
+        let record = self.config.devices[device_index].channels[channel_index]
+            .record
+            .as_mut()
+            .expect("record block ensured above");
+        let known_field = match field {
+            "video_codec" => {
+                let next = cycle_enum_field(record.video_codec, RECORD_VIDEO_CODECS, delta);
+                record.video_codec = Some(next);
+                true
+            }
+            "depth_codec" => {
+                let next = cycle_enum_field(record.depth_codec, RECORD_DEPTH_CODECS, delta);
+                record.depth_codec = Some(next);
+                true
+            }
+            "backend" => {
+                let next = cycle_enum_field(record.backend, RECORD_BACKENDS, delta);
+                record.backend = Some(next);
+                true
+            }
+            "video_backend" => {
+                let next = cycle_enum_field(record.video_backend, RECORD_BACKENDS, delta);
+                record.video_backend = Some(next);
+                true
+            }
+            "depth_backend" => {
+                let next = cycle_enum_field(record.depth_backend, RECORD_BACKENDS, delta);
+                record.depth_backend = Some(next);
+                true
+            }
+            "chroma_subsampling" => {
+                let next =
+                    cycle_enum_field(record.chroma_subsampling, RECORD_CHROMA_SUBSAMPLINGS, delta);
+                record.chroma_subsampling = Some(next);
+                true
+            }
+            "bit_depth" => {
+                let next = cycle_enum_field(record.bit_depth, RECORD_BIT_DEPTHS, delta);
+                record.bit_depth = Some(next);
+                true
+            }
+            "color_space" => {
+                let next = cycle_enum_field(record.color_space, RECORD_COLOR_SPACES, delta);
+                record.color_space = Some(next);
+                true
+            }
+            "preset" => {
+                // `preset` is a String but cycles through a fixed
+                // list of x264/x265 preset names plus `None` (libav
+                // default). Match by case-insensitive string compare
+                // so a TOML-saved "Medium" still cycles cleanly.
+                let current_str = record.preset.as_deref();
+                let current_index = RECORD_PRESETS
+                    .iter()
+                    .position(|opt| match (*opt, current_str) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        _ => false,
+                    })
+                    .unwrap_or(0);
+                let next = RECORD_PRESETS[rotate_index(current_index, RECORD_PRESETS.len(), delta)];
+                record.preset = next.map(|s| s.to_owned());
+                true
+            }
+            _ => false,
+        };
+        if !known_field {
+            // Unknown field name from the UI shouldn't have any
+            // visible effect — leave the snapshot in place.
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("Unknown record field: {field}"));
+            return Ok(false);
+        }
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("record.{field} rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Set a text-input knob inside the focused camera channel's
+    /// `record` block — `crf`, `tune`, `queue_size`. Parses
+    /// the operator's draft into the field's native type; empty input
+    /// clears the field (back to controller default). Rolls back to
+    /// the pre-edit channel snapshot on any parse / validation error.
+    pub(super) fn subpanel_set_record_field(
+        &mut self,
+        name: &str,
+        field: &str,
+        value: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        if self.config.devices[device_index].channels[channel_index].kind != DeviceType::Camera {
+            return Ok(false);
+        }
+        let snapshot = self.config.devices[device_index].channels[channel_index].clone();
+        ensure_record_block(&mut self.config.devices[device_index].channels[channel_index]);
+        let record = self.config.devices[device_index].channels[channel_index]
+            .record
+            .as_mut()
+            .expect("record block ensured above");
+        let trimmed = value.trim();
+        let empty = trimmed.is_empty();
+        let parse_outcome: Result<(), String> = match field {
+            "crf" => {
+                if empty {
+                    record.crf = None;
+                    Ok(())
+                } else {
+                    match trimmed.parse::<u8>() {
+                        Ok(v) if v <= 51 => {
+                            record.crf = Some(v);
+                            Ok(())
+                        }
+                        _ => Err(format!("crf = {value:?} is not in range 0..=51")),
+                    }
+                }
+            }
+            "preset" => {
+                record.preset = if empty {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                };
+                Ok(())
+            }
+            "tune" => {
+                record.tune = if empty {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                };
+                Ok(())
+            }
+            "queue_size" => {
+                if empty {
+                    record.queue_size = None;
+                    Ok(())
+                } else {
+                    match trimmed.parse::<u32>() {
+                        Ok(v) if v > 0 => {
+                            record.queue_size = Some(v);
+                            Ok(())
+                        }
+                        _ => Err(format!("queue_size = {value:?} must be a positive integer")),
+                    }
+                }
+            }
+            _ => Err(format!("Unknown record field: {field}")),
+        };
+        if let Err(msg) = parse_outcome {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(msg);
+            return Ok(false);
+        }
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("record.{field} rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Cycle one knob inside the focused camera channel's
+    /// `[devices.channels.preview_config]` block. Mirrors
+    /// `subpanel_cycle_record_field` for the preview encoder side —
+    /// same snapshot-and-rollback policy on validation failure.
+    pub(super) fn subpanel_cycle_preview_field(
+        &mut self,
+        name: &str,
+        field: &str,
+        delta: i32,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        if self.config.devices[device_index].channels[channel_index].kind != DeviceType::Camera {
+            return Ok(false);
+        }
+        let snapshot = self.config.devices[device_index].channels[channel_index].clone();
+        ensure_preview_block(&mut self.config.devices[device_index].channels[channel_index]);
+        let preview = self.config.devices[device_index].channels[channel_index]
+            .preview_settings
+            .as_mut()
+            .expect("preview block ensured above");
+        let known_field = match field {
+            "output_mode" => {
+                let next = cycle_enum_field(preview.output_mode, PREVIEW_OUTPUT_MODES, delta);
+                preview.output_mode = Some(next);
+                true
+            }
+            "color_codec" => {
+                let next = cycle_enum_field(preview.color_codec, RECORD_VIDEO_CODECS, delta);
+                preview.color_codec = Some(next);
+                true
+            }
+            "depth_codec" => {
+                let next = cycle_enum_field(preview.depth_codec, RECORD_DEPTH_CODECS, delta);
+                preview.depth_codec = Some(next);
+                true
+            }
+            "backend" => {
+                let next = cycle_enum_field(preview.backend, RECORD_BACKENDS, delta);
+                preview.backend = Some(next);
+                true
+            }
+            _ => false,
+        };
+        if !known_field {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("Unknown preview field: {field}"));
+            return Ok(false);
+        }
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("preview.{field} rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Set a text-input knob inside the preview block — width / height
+    /// / fps / gop_seconds / crf / jpeg_quality.
+    pub(super) fn subpanel_set_preview_field(
+        &mut self,
+        name: &str,
+        field: &str,
+        value: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        if self.config.devices[device_index].channels[channel_index].kind != DeviceType::Camera {
+            return Ok(false);
+        }
+        let snapshot = self.config.devices[device_index].channels[channel_index].clone();
+        ensure_preview_block(&mut self.config.devices[device_index].channels[channel_index]);
+        let preview = self.config.devices[device_index].channels[channel_index]
+            .preview_settings
+            .as_mut()
+            .expect("preview block ensured above");
+        let trimmed = value.trim();
+        let empty = trimmed.is_empty();
+        let parse_outcome: Result<(), String> = match field {
+            "width" => parse_positive_u32(trimmed, empty, &mut preview.width, "width", value),
+            "height" => parse_positive_u32(trimmed, empty, &mut preview.height, "height", value),
+            "fps" => {
+                if empty {
+                    preview.fps = None;
+                    Ok(())
+                } else {
+                    match trimmed.parse::<u32>() {
+                        Ok(v) if (1..=1000).contains(&v) => {
+                            preview.fps = Some(v);
+                            Ok(())
+                        }
+                        _ => Err(format!("fps = {value:?} must be in 1..=1000")),
+                    }
+                }
+            }
+            "gop_seconds" => {
+                if empty {
+                    preview.gop_seconds = None;
+                    Ok(())
+                } else {
+                    match trimmed.parse::<u32>() {
+                        Ok(v) if v > 0 => {
+                            preview.gop_seconds = Some(v);
+                            Ok(())
+                        }
+                        _ => Err(format!(
+                            "gop_seconds = {value:?} must be a positive integer"
+                        )),
+                    }
+                }
+            }
+            "crf" => {
+                if empty {
+                    preview.crf = None;
+                    Ok(())
+                } else {
+                    match trimmed.parse::<u8>() {
+                        Ok(v) if v <= 51 => {
+                            preview.crf = Some(v);
+                            Ok(())
+                        }
+                        _ => Err(format!("crf = {value:?} is not in 0..=51")),
+                    }
+                }
+            }
+            "jpeg_quality" => {
+                if empty {
+                    preview.jpeg_quality = None;
+                    Ok(())
+                } else {
+                    match trimmed.parse::<i32>() {
+                        Ok(v) if (1..=100).contains(&v) => {
+                            preview.jpeg_quality = Some(v);
+                            Ok(())
+                        }
+                        _ => Err(format!("jpeg_quality = {value:?} must be in 1..=100")),
+                    }
+                }
+            }
+            _ => Err(format!("Unknown preview field: {field}")),
+        };
+        if let Err(msg) = parse_outcome {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(msg);
+            return Ok(false);
+        }
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("preview.{field} rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Edit the focused channel's `control_frequency_hz` (robot-only).
+    /// Rejects non-positive / non-finite values; cameras silently
+    /// ignore the call so a stray keystroke in the wrong panel can't
+    /// trip validation.
+    pub(super) fn subpanel_set_control_frequency_hz(
+        &mut self,
+        name: &str,
+        value: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(name) else {
+            return Ok(false);
+        };
+        if self.config.devices[device_index].channels[channel_index].kind != DeviceType::Robot {
+            return Ok(false);
+        }
+        let parsed: f64 = match value.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => v,
+            _ => {
+                self.message = Some(format!(
+                    "control_frequency_hz must be a positive finite number, got {value:?}."
+                ));
+                return Ok(false);
+            }
+        };
+        let previous =
+            self.config.devices[device_index].channels[channel_index].control_frequency_hz;
+        if previous == Some(parsed) {
+            return Ok(false);
+        }
+        self.config.devices[device_index].channels[channel_index].control_frequency_hz =
+            Some(parsed);
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index].control_frequency_hz =
+                previous;
+            self.message = Some(format!("control_frequency_hz rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Edit `device.extra.websocket.listen` for a `cmd` device (the WebSocket
+    /// bind address `host:port`). No-op for `cmd-native`, which does not
+    /// expose a WebSocket transport.
+    pub(super) fn subpanel_set_cmd_ws_host(
+        &mut self,
+        device_name: &str,
+        value: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let device_index = match self
+            .config
+            .devices
+            .iter()
+            .position(|d| d.name == device_name)
+        {
+            Some(i) => i,
+            None => return Ok(false),
+        };
+        if self.config.devices[device_index].driver != DRIVER_CMD {
+            self.message =
+                Some("ws_host only applies to cmd devices (cmd-native uses iceoryx2)".into());
+            return Ok(false);
+        }
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            self.message = Some("ws_host must be non-empty (e.g. 0.0.0.0:9100).".into());
+            return Ok(false);
+        }
+        let snapshot = self.config.devices[device_index].extra.clone();
+        let websocket = self.config.devices[device_index]
+            .extra
+            .entry("websocket")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let table = match websocket.as_table_mut() {
+            Some(t) => t,
+            None => {
+                self.config.devices[device_index].extra = snapshot;
+                self.message = Some("websocket entry must be a table".into());
+                return Ok(false);
+            }
+        };
+        table.insert("listen".into(), toml::Value::String(trimmed.to_owned()));
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].extra = snapshot;
+            self.message = Some(format!("ws_host rejected: {error}"));
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Edit a cmd channel's `name` (the iceoryx2 topic id) in place. Applies
+    /// to both `cmd` and `cmd-native`. The available-device entry is rebuilt
+    /// from the updated channel so the wizard's right-pane label stays in
+    /// sync; we don't bother renaming `AvailableDevice.name` (the
+    /// channel-keyed pipe-delimited string) because nothing downstream of
+    /// the wizard reads it once the config is saved.
+    pub(super) fn subpanel_set_cmd_channel_name(
+        &mut self,
+        device_name: &str,
+        value: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(device_name)
+        else {
+            return Ok(false);
+        };
+        if !is_cmd_driver(&self.config.devices[device_index].driver) {
+            return Ok(false);
+        }
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            self.message = Some("channel name must be non-empty.".into());
+            return Ok(false);
+        }
+        let previous = self.config.devices[device_index].channels[channel_index]
+            .name
+            .clone();
+        if previous.as_deref() == Some(trimmed) {
+            return Ok(false);
+        }
+        self.config.devices[device_index].channels[channel_index].name = Some(trimmed.to_owned());
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index].name = previous;
+            self.message = Some(format!("channel name rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            device_name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Cycle a cmd channel's `channel_type` between the supported types
+    /// declared in `SupportedChannelType` (currently `joint` / `endpose`).
+    /// Atomically updates `channel_type`, `publish_states`, `dof`
+    /// (cleared for endpose), and `direct_joint_compatibility` so the
+    /// pairing validator stays consistent without a second keystroke.
+    pub(super) fn subpanel_cycle_cmd_channel_type(
+        &mut self,
+        device_name: &str,
+        delta: i32,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(device_name)
+        else {
+            return Ok(false);
+        };
+        if !is_cmd_driver(&self.config.devices[device_index].driver) {
+            return Ok(false);
+        }
+        let current_str = self.config.devices[device_index].channels[channel_index]
+            .channel_type
+            .clone();
+        let current_index = SupportedChannelType::ALL
+            .iter()
+            .position(|t| t.as_str() == current_str)
+            .unwrap_or(0);
+        let next_index = rotate_index(current_index, SupportedChannelType::ALL.len(), delta);
+        let next = SupportedChannelType::ALL[next_index];
+        if next.as_str() == current_str {
+            return Ok(false);
+        }
+        let snapshot = self.config.devices[device_index].channels[channel_index].clone();
+        let channel = &mut self.config.devices[device_index].channels[channel_index];
+        channel.channel_type = next.as_str().to_owned();
+        channel.publish_states = vec![next.publish_state_kind()];
+        channel.direct_joint_compatibility = next.direct_joint_compatibility();
+        match next {
+            SupportedChannelType::Joint => {
+                if channel.dof.is_none() {
+                    channel.dof = Some(6);
+                }
+            }
+            SupportedChannelType::Endpose => {
+                // The shared validator requires `dof` >= 1 on every robot
+                // channel, but DoF is not meaningful for a pose channel
+                // (one 7-float sample). Pin to 1 so the validator passes;
+                // the wizard hides the dof field for endpose.
+                channel.dof = Some(1);
+            }
+        }
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index] = snapshot;
+            self.message = Some(format!("channel_type cycle rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            device_name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Edit a cmd joint channel's `dof`. Rejects non-positive / non-integer
+    /// values; no-op on `endpose` channels (where dof is meaningless).
+    pub(super) fn subpanel_set_cmd_dof(
+        &mut self,
+        device_name: &str,
+        value: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some((device_index, channel_index)) = self.configured_device_channel_index(device_name)
+        else {
+            return Ok(false);
+        };
+        if !is_cmd_driver(&self.config.devices[device_index].driver) {
+            return Ok(false);
+        }
+        if self.config.devices[device_index].channels[channel_index].channel_type
+            != SupportedChannelType::Joint.as_str()
+        {
+            self.message = Some("dof only applies to joint channels.".into());
+            return Ok(false);
+        }
+        let parsed: u32 = match value.trim().parse::<u32>() {
+            Ok(v) if v > 0 => v,
+            _ => {
+                self.message = Some(format!("dof must be a positive integer, got {value:?}."));
+                return Ok(false);
+            }
+        };
+        let previous = self.config.devices[device_index].channels[channel_index].dof;
+        if previous == Some(parsed) {
+            return Ok(false);
+        }
+        self.config.devices[device_index].channels[channel_index].dof = Some(parsed);
+        if let Err(error) = self.config.validate() {
+            self.config.devices[device_index].channels[channel_index].dof = previous;
+            self.message = Some(format!("dof rejected: {error}"));
+            return Ok(false);
+        }
+        sync_channel_into_available(
+            &mut self.available_devices,
+            device_name,
+            &self.config.devices[device_index].channels[channel_index],
+        );
+        Ok(true)
+    }
+
+    /// Toggle an observation source on/off for a cmd device. The `field`
+    /// argument is `"device_name|channel_type|kind"` (e.g.
+    /// `"front_cam|color|camera"` or `"left_arm|main|robot_state:joint_position"`).
+    /// Persists into `device.extra.observations` as a TOML array of tables.
+    pub(super) fn subpanel_toggle_observation_channel(
+        &mut self,
+        device_name: &str,
+        field: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let device_index = self
+            .config
+            .devices
+            .iter()
+            .position(|d| d.name == device_name)
+            .ok_or_else(|| format!("device not found: {device_name}"))?;
+
+        let device = &mut self.config.devices[device_index];
+        if device.driver != "cmd" && device.driver != "cmd-native" {
+            return Ok(false);
+        }
+
+        let observations = device
+            .extra
+            .entry("observations")
+            .or_insert_with(|| toml::Value::Array(Vec::new()));
+
+        let arr = observations
+            .as_array_mut()
+            .ok_or("observations is not an array")?;
+
+        // Parse field: "device|channel_type|kind[:state_kind]"
+        let parts: Vec<&str> = field.splitn(3, '|').collect();
+        if parts.len() != 3 {
+            return Err(format!("invalid observation field: {field}").into());
+        }
+        let (obs_device, obs_channel_type, obs_kind_raw) = (parts[0], parts[1], parts[2]);
+
+        // Check if already present — if so, remove it (toggle off).
+        let existing_index = arr.iter().position(|entry| {
+            let t = match entry.as_table() {
+                Some(t) => t,
+                None => return false,
+            };
+            t.get("device").and_then(|v| v.as_str()) == Some(obs_device)
+                && t.get("channel_type").and_then(|v| v.as_str()) == Some(obs_channel_type)
+        });
+
+        if let Some(idx) = existing_index {
+            arr.remove(idx);
+        } else {
+            let mut entry = toml::Table::new();
+            entry.insert("device".into(), toml::Value::String(obs_device.into()));
+            entry.insert(
+                "channel_type".into(),
+                toml::Value::String(obs_channel_type.into()),
+            );
+            if let Some((kind, state_kind)) = obs_kind_raw.split_once(':') {
+                entry.insert("kind".into(), toml::Value::String(kind.into()));
+                entry.insert("state_kind".into(), toml::Value::String(state_kind.into()));
+            } else {
+                entry.insert("kind".into(), toml::Value::String(obs_kind_raw.into()));
+            }
+            arr.push(toml::Value::Table(entry));
+        }
+
+        Ok(true)
+    }
+}
+
+fn is_cmd_driver(driver: &str) -> bool {
+    driver == DRIVER_CMD || driver == DRIVER_CMD_NATIVE
+}
+
+/// Materialize the channel's `record` block as `Some(default)` if it's
+/// still None. Lets the subpanel edit individual record-encoder knobs
+/// without forcing the operator to opt into the block first via a
+/// separate keystroke.
+fn ensure_record_block(channel: &mut DeviceChannelConfigV2) {
+    if channel.record.is_none() {
+        channel.record = Some(ChannelRecordConfig::default());
+    }
+}
+
+/// Mirror a freshly-mutated channel from `self.config.devices` into
+/// the matching `AvailableDevice.current` snapshot the Ink UI reads
+/// from. Without this, edits to per-channel `record` /
+/// `preview_settings` blocks are invisible in the wizard until the
+/// next discovery refresh. Call after any subpanel mutation that
+/// passes validation.
+fn sync_channel_into_available(
+    available_devices: &mut [AvailableDevice],
+    name: &str,
+    channel: &DeviceChannelConfigV2,
+) {
+    if let Some(available) = available_devices.iter_mut().find(|d| d.name == name) {
+        if let Some(slot) = available.current.channels.first_mut() {
+            *slot = channel.clone();
+        }
+    }
+}
+
+fn ensure_preview_block(channel: &mut DeviceChannelConfigV2) {
+    if channel.preview_settings.is_none() {
+        channel.preview_settings = Some(ChannelPreviewConfig::default());
+    }
+}
+
+/// Step `delta` positions through `options`, wrapping at both ends.
+/// `current` is the current value (None falls through to index 0).
+/// Returned value is a copy of the new option entry.
+fn cycle_enum_field<T: Copy + PartialEq>(current: Option<T>, options: &[T], delta: i32) -> T {
+    if options.is_empty() {
+        return current.expect("cycle_enum_field called with empty options");
+    }
+    let current_index = current
+        .and_then(|v| options.iter().position(|o| *o == v))
+        .unwrap_or(0);
+    options[rotate_index(current_index, options.len(), delta)]
+}
+
+/// Helper used by `subpanel_set_preview_field` to share the
+/// "empty clears, otherwise positive u32" pattern between `width` and
+/// `height`. Writes the parsed value into `slot` on success; returns
+/// the error string on parse failure so the caller can roll back.
+fn parse_positive_u32(
+    trimmed: &str,
+    empty: bool,
+    slot: &mut Option<u32>,
+    field: &str,
+    raw_value: &str,
+) -> Result<(), String> {
+    if empty {
+        *slot = None;
+        return Ok(());
+    }
+    match trimmed.parse::<u32>() {
+        Ok(v) if v > 0 => {
+            *slot = Some(v);
+            Ok(())
+        }
+        _ => Err(format!(
+            "{field} = {raw_value:?} must be a positive integer"
+        )),
+    }
+}

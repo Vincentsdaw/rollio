@@ -1,0 +1,26 @@
+[package]
+name = "cora-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "rollio single-participant cora bridge: full DDS discovery + raw-CDR relay to iceoryx2."
+
+[[bin]]
+name = "rollio-cora-bridge"
+path = "src/main.rs"
+
+[dependencies]
+rollio-bus = { path = "../rollio-bus" }
+rollio-types = { path = "../rollio-types" }
+iceoryx2 = { path = "../third_party/iceoryx2/iceoryx2" }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+signal-hook = "0.3"
+parking_lot = "0.12"
+crossbeam-channel = "0.5"
+thiserror = "1"
+anyhow = "1"
+
+[build-dependencies]
+bindgen = "0.69"
+cmake = "0.1"

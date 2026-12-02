@@ -1,0 +1,12 @@
+# Example button-cora device config (one process = one topic).
+name = "left_gripper_button"
+driver = "button-cora"
+id = "button_cora_left_gripper"
+bus_root = "left_gripper_button"
+
+[[channels]]
+channel_type = "button"
+kind = "sensor"
+enabled = true
+cora_topic = "/robot/button/left_gripper"
+double_click_window_ms = 500

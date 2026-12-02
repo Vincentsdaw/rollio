@@ -1,0 +1,166 @@
+project_name = "xrobot-nero-paxini-dual-rgb-collect"
+
+[episode]
+format = "mcap"
+fps = 30
+
+[visualizer]
+port = 19090
+
+[[devices]]
+name = "xrobot"
+driver = "xrobot"
+id = "local"
+bus_root = "xrobot"
+xr_basis = [
+   0.0, 0.0, -1.0,
+  -1.0, 0.0,  0.0,
+   0.0, 1.0,  0.0,
+]
+
+[[devices.channels]]
+channel_type = "left_controller"
+kind = "robot"
+mode = "free-drive"
+dof = 6
+publish_states = ["pose", "input"]
+recorded_states = []
+
+[[devices.channels]]
+channel_type = "right_controller"
+kind = "robot"
+mode = "free-drive"
+dof = 6
+publish_states = ["pose", "input"]
+recorded_states = []
+
+[[devices]]
+name = "nero"
+driver = "agx-nero"
+executable = "/home/ubuntu/Github/rollio/robots/nero/.venv/bin/rollio-device-agx-nero"
+id = "can0"
+bus_root = "nero"
+interface = "can0"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+mode = "command-following"
+dof = 7
+publish_states = [
+  "joint_position",
+  "joint_velocity",
+  "joint_effort",
+  "end_effector_pose",
+]
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+mode = "command-following"
+dof = 1
+publish_states = ["parallel_position", "parallel_effort"]
+
+[devices.channels.command_defaults]
+parallel_mit_kp = [1.0]
+parallel_mit_kd = [0.0]
+
+[[devices]]
+name = "paxini"
+driver = "paxini-high-speed"
+id = "/dev/serial/by-id/usb-PaxiniAdapte3_Paxini__Adapter_D72A67755C10-if00"
+bus_root = "paxini"
+
+[[devices.channels]]
+channel_type = "tactile_left"
+kind = "sensor"
+publish_sensors = ["tactile_point_cloud2"]
+module_id = 5
+
+[[devices.channels]]
+channel_type = "tactile_right"
+kind = "sensor"
+publish_sensors = ["tactile_point_cloud2"]
+module_id = 9
+
+[[devices]]
+name = "d435i"
+driver = "realsense"
+executable = "/home/ubuntu/Github/rollio/cameras/build-amd64-debug/realsense/rollio-device-realsense"
+id = "233522074971"
+bus_root = "d435i"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+profile = { width = 640, height = 480, fps = 30, pixel_format = "yuyv" }
+
+[devices.channels.record]
+backend = "cpu"
+
+[devices.channels.preview_config]
+backend = "cpu"
+
+[[devices]]
+name = "d405"
+driver = "realsense"
+executable = "/home/ubuntu/Github/rollio/cameras/build-amd64-debug/realsense/rollio-device-realsense"
+id = "218622278851"
+bus_root = "d405"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+profile = { width = 640, height = 480, fps = 30, pixel_format = "yuyv" }
+
+[devices.channels.record]
+backend = "cpu"
+
+[devices.channels.preview_config]
+backend = "cpu"
+
+[[control_groups]]
+id = "right_arm"
+mode_controller = { device = "xrobot", channel_type = "right_controller" }
+episode_controller = { device = "xrobot", channel_type = "left_controller" }
+members = [
+  { device = "nero", channel_type = "arm", disabled_settle_ms = 3000 },
+  { device = "nero", channel_type = "gripper", disabled_settle_ms = 3000 },
+]
+
+[[pairings]]
+leader_device = "xrobot"
+leader_channel_type = "right_controller"
+follower_device = "nero"
+follower_channel_type = "arm"
+mapping = "cartesian"
+leader_state = "pose"
+follower_command = "end_pose"
+record_ik_joint_action = true
+leader_input = "grip"
+control_group = "right_arm"
+grip_threshold = 0.7
+ruckig_smoothing_enabled = false
+cartesian_relative = true
+cartesian_orientation_frame = "base"
+
+[[pairings]]
+leader_device = "xrobot"
+leader_channel_type = "right_controller"
+follower_device = "nero"
+follower_channel_type = "gripper"
+mapping = "parallel"
+leader_state = "pose"
+follower_command = "parallel_mit"
+leader_input = "trigger"
+control_group = "right_arm"
+trigger_max_width_m = 0.07
+joint_scales = [1.0]
+ruckig_smoothing_enabled = false
+
+[assembler]
+staging_dir = "/dev/shm/rollio-xrobot-nero-paxini-dual-rgb-collect"
+
+[storage]
+backend = "local"
+output_path = "./output/xrobot-nero-paxini-dual-rgb-collect-z180"

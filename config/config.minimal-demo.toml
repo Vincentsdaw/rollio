@@ -1,0 +1,118 @@
+# Minimal hardware-free demo: 2 pseudo cameras, leader arm (sine motion) +
+# follower arm (command-following via teleop router).
+#
+# Run:
+#   ./build.py build
+#   eval "$(./build.py env)"
+#   rollio collect --config config/config.minimal-demo.toml
+#
+# Keys (see README): trigger = s, abort = x (double-tap)
+
+project_name = "minimal-demo"
+mode = "teleop"
+
+[episode]
+format = "mcap"           # default
+fps = 30                  # default
+chunk_size = 1000         # default
+
+[controller]
+shutdown_timeout_ms = 3000   # pseudo devices exit quickly (default: 30000)
+child_poll_interval_ms = 100 # default
+
+[visualizer]
+port = 19090              # default
+
+[[devices]]
+name = "cam_a"
+driver = "pseudo"
+id = "pseudo_camera_0"
+bus_root = "cam_a"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+profile = { width = 640, height = 480, fps = 30, pixel_format = "rgb24" }
+
+[[devices]]
+name = "cam_b"
+driver = "pseudo"
+id = "pseudo_camera_1"
+bus_root = "cam_b"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+enabled = true
+profile = { width = 640, height = 480, fps = 30, pixel_format = "rgb24" }
+
+[[devices]]
+name = "leader"
+driver = "pseudo"
+id = "pseudo_robot_0_dof_6"
+bus_root = "leader"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "free-drive"       # sine-wave joint motion (no hardware)
+dof = 6
+publish_states = ["joint_position", "joint_velocity"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 60.0
+
+[[devices]]
+name = "follower"
+driver = "pseudo"
+id = "pseudo_robot_1_dof_6"
+bus_root = "follower"
+[devices.extra]
+transport = "simulated"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "command-following"
+dof = 6
+publish_states = ["joint_position", "joint_velocity"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 60.0
+
+[[pairings]]
+leader_device = "leader"
+leader_channel_type = "arm"
+follower_device = "follower"
+follower_channel_type = "arm"
+mapping = "direct-joint"          # default
+leader_state = "joint_position"
+follower_command = "joint_position"
+joint_index_map = [0, 1, 2, 3, 4, 5]
+joint_scales = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+[ui]
+trigger_key = "s"   # default — single press advances episode FSM
+abort_key = "x"     # default — double press within 1 s discards
+
+[assembler]
+missing_eos_timeout_ms = 30000  # default
+staging_dir = "/dev/shm/rollio" # default on Linux
+staging_slots = 4               # default
+
+[storage]
+backend = "local"               # default
+output_path = "./output"
+
+[monitor]
+metrics_frequency_hz = 1.0        # default
+
+[runtime]
+advanced_pipeline_logs = false    # default

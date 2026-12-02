@@ -1,0 +1,76 @@
+repos:
+  # General file hygiene
+  - repo: ./third_party/pre-commit-hooks
+    rev: fa6b006f0e53d6c0a4a30d6f7b1200a899444634
+    hooks:
+      - id: end-of-file-fixer
+        exclude: ^third_party/
+      - id: check-yaml
+        # GitLab CI uses !reference tags that PyYAML cannot parse.
+        exclude: ^(third_party/|\.gitlab-ci\.yml$)
+      - id: check-toml
+        exclude: ^third_party/
+      - id: check-merge-conflict
+
+  # Rust – format (auto-fix; nightly rustfmt honors the unstable `ignore`)
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        language: system
+        entry: python3 build.py fmt --lang rust
+        types: [rust]
+        pass_filenames: false
+
+  # Rust – lint (fmt --check + clippy)
+  - repo: local
+    hooks:
+      - id: cargo-clippy
+        name: cargo clippy
+        language: system
+        entry: python3 build.py lint --lang rust
+        types: [rust]
+        pass_filenames: false
+
+  # Rust – test
+  - repo: local
+    hooks:
+      - id: cargo-test
+        name: cargo test
+        language: system
+        # Put the bundled dataloop SDK on the loader path so the
+        # storage-dataloop / storage-uploader test binaries (which link
+        # libdataloop.so) can start. Arch dir matches uname -m.
+        entry: bash -c 'export LD_LIBRARY_PATH="$PWD/.sysroot/$(uname -m)-linux-gnu/usr/lib:$LD_LIBRARY_PATH"; exec python3 build.py test --lang rust'
+        types: [rust]
+        pass_filenames: false
+        stages: [pre-push]
+
+  # C++ – format
+  - repo: ./third_party/mirrors-clang-format
+    rev: dd18dad857d6133e90bbe478f4f2f22ec0030269
+    hooks:
+      - id: clang-format
+        files: ^cpp/
+        types_or: [c, c++]
+        args: [--style=file]
+
+  # UI – build
+  - repo: local
+    hooks:
+      - id: ui-build
+        name: ui build
+        language: system
+        entry: python3 build.py build --lang ui
+        files: ^ui/src/
+        pass_filenames: false
+
+  # Python – lint & format
+  - repo: ./third_party/ruff-pre-commit
+    rev: 0c7b6c989466a93942def1f84baf36ddfcd60c83
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        exclude: ^third_party/
+      - id: ruff-format
+        exclude: ^third_party/

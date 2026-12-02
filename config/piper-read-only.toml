@@ -1,0 +1,52 @@
+# Full Rollio project config. Run from the repository root after building Rollio:
+#   source robots/piper/.venv/bin/activate
+#   eval "$(./build.py env)"
+#   rollio setup --config config/piper-read-only.toml --output config/piper-local.toml
+# or:
+#   rollio collect --config config/piper-read-only.toml
+# Keep the PiPER venv on PATH so the controller can find its executable.
+project_name = "piper-read-only"
+mode = "teleop"
+
+[episode]
+format = "mcap"
+fps = 30
+
+[storage]
+backend = "local"
+output_path = "data/piper-read-only"
+
+[controller]
+shutdown_timeout_ms = 3000
+child_poll_interval_ms = 100
+
+[visualizer]
+port = 19090
+
+[[devices]]
+name = "piper"
+driver = "piper"
+executable = "rollio-device-piper"
+id = "can0"
+interface = "can0"
+bus_root = "piper"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+enabled = true
+mode = "disabled"
+dof = 6
+publish_states = ["joint_position"]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+enabled = true
+mode = "disabled"
+dof = 1
+publish_states = ["parallel_position"]
+recorded_states = ["parallel_position"]
+control_frequency_hz = 250.0

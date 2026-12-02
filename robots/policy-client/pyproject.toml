@@ -1,0 +1,34 @@
+[project]
+name = "rollio-policy-client"
+dynamic = ["version"]
+description = "Algorithm-side client for rollio-device-cmd and rollio-device-cmd-native"
+requires-python = ">=3.10"
+dependencies = [
+    "websockets>=14,<15",
+    "numpy>=1.24",
+    "av>=14",
+]
+
+[project.optional-dependencies]
+# `iceoryx2` is built locally from the vendored submodule via
+# `make python-iceoryx2-wheel`. Install the wheel separately with
+#     uv pip install dist/iceoryx2-*.whl
+# before importing the iceoryx2 transport.
+iceoryx2 = ["iceoryx2>=0.9"]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+# Version is git-tag-derived (hatch-vcs -> setuptools_scm), matching build.py.
+# build.py passes SETUPTOOLS_SCM_PRETEND_VERSION so CI wheels match the deb
+# version; `fallback_version` covers tarball builds with no git.
+[tool.hatch.version]
+source = "vcs"
+raw-options = { root = "../..", fallback_version = "0.0.0" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rollio_policy_client"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/rollio_policy_client", "tests", "README.md", "pyproject.toml"]

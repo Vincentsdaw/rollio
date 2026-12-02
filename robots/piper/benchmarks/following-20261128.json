@@ -1,0 +1,173 @@
+{
+  "kind": "offline_ideal_kinematic_and_host_scheduling_benchmark",
+  "can_opened": false,
+  "seconds_per_case": 2.0,
+  "python": "3.11.15 (main, Jun 23 2026, 15:19:43) [Clang 22.1.3 ]",
+  "numpy": "2.4.6",
+  "pinocchio": "4.1.0",
+  "model_cases": [
+    {
+      "robot": "piper",
+      "requested_hz": 50,
+      "achieved_host_hz": 49.993217864225,
+      "missed_slots": 0,
+      "ik_median_ms": 0.2547699841670692,
+      "ik_p95_ms": 0.6657161866314709,
+      "max_final_fk_position_residual_mm": 0.09715240962241939,
+      "max_final_fk_rotation_residual_deg": 1.2778113880520799e-05,
+      "nonconverged_calls": 0,
+      "initial_q_rad": [
+        0.1,
+        0.7,
+        -1.0,
+        0.1,
+        0.4,
+        0.2
+      ]
+    },
+    {
+      "robot": "piper",
+      "requested_hz": 200,
+      "achieved_host_hz": 199.97905562893877,
+      "missed_slots": 0,
+      "ik_median_ms": 0.21043498418293893,
+      "ik_p95_ms": 0.5576034745899959,
+      "max_final_fk_position_residual_mm": 0.09709220420671145,
+      "max_final_fk_rotation_residual_deg": 1.0386604689550568e-05,
+      "nonconverged_calls": 0,
+      "initial_q_rad": [
+        0.1,
+        0.7,
+        -1.0,
+        0.1,
+        0.4,
+        0.2
+      ]
+    },
+    {
+      "robot": "piper",
+      "requested_hz": 250,
+      "achieved_host_hz": 249.9479209237963,
+      "missed_slots": 0,
+      "ik_median_ms": 0.2173225220758468,
+      "ik_p95_ms": 0.47804127971175947,
+      "max_final_fk_position_residual_mm": 0.09977924227779772,
+      "max_final_fk_rotation_residual_deg": 1.024528375501913e-05,
+      "nonconverged_calls": 0,
+      "initial_q_rad": [
+        0.1,
+        0.7,
+        -1.0,
+        0.1,
+        0.4,
+        0.2
+      ]
+    },
+    {
+      "robot": "nero",
+      "requested_hz": 50,
+      "achieved_host_hz": 50.00083430802916,
+      "missed_slots": 0,
+      "ik_median_ms": 0.26786650414578617,
+      "ik_p95_ms": 0.41732885874807835,
+      "max_final_fk_position_residual_mm": 0.0020294134692961817,
+      "max_final_fk_rotation_residual_deg": 1.183023466776879e-05,
+      "nonconverged_calls": 0,
+      "initial_q_rad": [
+        0.4,
+        -0.3,
+        0.5,
+        0.7,
+        -0.2,
+        0.4,
+        0.6
+      ]
+    },
+    {
+      "robot": "nero",
+      "requested_hz": 200,
+      "achieved_host_hz": 199.95572368890802,
+      "missed_slots": 0,
+      "ik_median_ms": 0.24264899548143148,
+      "ik_p95_ms": 0.364992202958092,
+      "max_final_fk_position_residual_mm": 0.0005007528013972421,
+      "max_final_fk_rotation_residual_deg": 0.0,
+      "nonconverged_calls": 0,
+      "initial_q_rad": [
+        0.4,
+        -0.3,
+        0.5,
+        0.7,
+        -0.2,
+        0.4,
+        0.6
+      ]
+    },
+    {
+      "robot": "nero",
+      "requested_hz": 250,
+      "achieved_host_hz": 249.96628060363585,
+      "missed_slots": 0,
+      "ik_median_ms": 0.25143197854049504,
+      "ik_p95_ms": 0.3753109602257609,
+      "max_final_fk_position_residual_mm": 0.00040019859952430026,
+      "max_final_fk_rotation_residual_deg": 0.0,
+      "nonconverged_calls": 0,
+      "initial_q_rad": [
+        0.4,
+        -0.3,
+        0.5,
+        0.7,
+        -0.2,
+        0.4,
+        0.6
+      ]
+    }
+  ],
+  "piper_common_controller_cases": [
+    {
+      "target_host_hz": 50,
+      "achieved_host_hz": 49.99512502125553,
+      "send_calls": 100,
+      "observed_span_s": 1.9801930679823272,
+      "max_send_interval_s": 0.020325728983152658,
+      "missed_deadline_slots": 0,
+      "max_tracking_error_rad": 0.0,
+      "retained_samples": 100,
+      "dropped_samples": 0,
+      "measurement": "following-loop send calls, excluding takeover/exit hold; feedback read before send; no CAN acknowledgement"
+    },
+    {
+      "target_host_hz": 200,
+      "achieved_host_hz": 199.98689429137258,
+      "send_calls": 400,
+      "observed_span_s": 1.99513073801063,
+      "max_send_interval_s": 0.005293896014336497,
+      "missed_deadline_slots": 0,
+      "max_tracking_error_rad": 0.0,
+      "retained_samples": 400,
+      "dropped_samples": 0,
+      "measurement": "following-loop send calls, excluding takeover/exit hold; feedback read before send; no CAN acknowledgement"
+    },
+    {
+      "target_host_hz": 250,
+      "achieved_host_hz": 249.96413090149514,
+      "send_calls": 500,
+      "observed_span_s": 1.9962864199769683,
+      "max_send_interval_s": 0.004253278020769358,
+      "missed_deadline_slots": 0,
+      "max_tracking_error_rad": 0.0,
+      "retained_samples": 500,
+      "dropped_samples": 0,
+      "measurement": "following-loop send calls, excluding takeover/exit hold; feedback read before send; no CAN acknowledgement"
+    }
+  ],
+  "limits_of_comparison": [
+    "Different robots and initial joint configurations; matched relative Z wave only.",
+    "Bare model endpoints, no gripper TCP or AIRBOT alignment.",
+    "Ideal q=IK feedback; no dynamics, CAN, firmware, friction or tracking latency.",
+    "Nero native solver uses q_anchor=previous q; PiPER has no redundant-axis anchor.",
+    "Host scheduling results depend on current CPU/OS load; not a real-time guarantee.",
+    "No MuJoCo simulation was run; official models are documented separately."
+  ]
+}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Rollio 设备接入台
+Comment=检测和连接机械臂、相机与 VR
+Exec=bash /home/www/Rollio/scripts/device-console.sh --open
+Path=/home/www/Rollio
+Icon=network-wired
+Terminal=false
+Categories=Development;Utility;

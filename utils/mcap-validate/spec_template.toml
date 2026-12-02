@@ -1,0 +1,83 @@
+# mcap-validate spec template — every supported option with defaults.
+# Copy and edit for a station, then: mcap-validate recording.mcap --spec this.toml
+#
+# Omit --spec to use the built-in episode-quality defaults (quality section only).
+
+name = "example-station"
+version = "1"
+
+# ---------------------------------------------------------------------------
+# MCAP file-level metadata (header metadata map)
+# ---------------------------------------------------------------------------
+
+# [metadata.<key>]
+# enum = ["allowed-value-1", "allowed-value-2"]  # optional; value must match one entry
+# description = "human-readable note"
+
+# [metadata.robot_id]
+# enum = ["door-1", "door-2"]
+# description = "Robot that produced this recording"
+
+# ---------------------------------------------------------------------------
+# Required channels (topic name must exist with matching schema/encoding)
+# ---------------------------------------------------------------------------
+
+# [[channels]]
+# name = "/camera/left/video"
+# schema = "foxglove.CompressedVideo"
+# encoding = "flatbuffer"
+# description = "Left RGB camera H.264 stream"
+
+# [[channels]]
+# name = "/observation/left/imu/imu_accel_gyro"
+# schema = "discover.Imu"
+# encoding = "flatbuffer"
+
+# ---------------------------------------------------------------------------
+# Message-level constraints (skipped with mcap-validate --no-constraints)
+# ---------------------------------------------------------------------------
+
+# [constraints]
+
+# [[constraints.sync_group]]
+# channels = ["/camera/left/video", "/camera/right/video"]
+# max_time_diff_ms = 5.0
+
+# [[constraints.tf_pair]]
+# channel = "/tf"
+# parent = "base"
+# child = "camera_left"
+
+# ---------------------------------------------------------------------------
+# Episode quality checks (Rollio teleop episodes)
+# gate: "core" | "all" | "report_only"
+#   core         — hard failures fail validation; timing thresholds are warnings
+#   all          — same as core today (reserved for stricter behavior)
+#   report_only  — run all checks but never fail the process exit code
+# ---------------------------------------------------------------------------
+
+[quality]
+enabled = true
+gate = "core"
+
+[quality.metadata]
+required_episode = [
+    "episode_index",
+    "start_time_us",
+    "stop_time_us",
+    "config_toml",
+]
+required_records = ["camera_info", "tf_static"]
+
+[quality.counts]
+camera_delta = 0 # max allowed frame-count spread across camera channels
+imu_delta = 0    # max allowed sample-count spread across IMU channels
+
+[quality.video]
+first_frame_must_be_idr = true # H.264/H.265 first frame must be a keyframe
+
+[quality.timing_warnings]
+camera_phase_skew_ms = 10.0          # multi-camera sync warning threshold
+imu_phase_skew_ms = 5.0              # multi-IMU sync warning threshold
+log_time_timestamp_skew_ms = 1.0     # MCAP log_time vs payload timestamp
+large_gap_factor = 1.5               # flag intervals > median × factor; stats include p5/p95 and forward/backward p95

@@ -1,0 +1,249 @@
+project_name = "nero-pi05-cartesian-dual-rgb-real-infer"
+mode = "teleop"
+
+[episode]
+format = "mcap"
+fps = 30
+
+[visualizer]
+port = 19090
+
+[policy_inference]
+mode = "cartesian"
+rollio_url = "ws://127.0.0.1:9100"
+openpi_url = "ws://127.0.0.1:8000"
+action_fps = 30.0
+action_horizon = 50
+execute_steps = 8
+max_observation_age_s = 0.5
+max_observation_skew_s = 0.050
+max_tactile_age_s = 0.02
+base_camera = "d435i/color"
+wrist_camera = "d405/color"
+arm_observation = "nero/arm"
+gripper_observation = "nero/gripper"
+left_tactile_observation = "paxini/tactile_left"
+right_tactile_observation = "paxini/tactile_right"
+prompt = "Pick up the plug and insert it into the socket."
+
+[policy_inference.expected_metadata]
+observation_schema = "nero_eef_v1"
+wire_action_schema = "nero_absolute_eef_rot6d_gripper_v1"
+action_representation = "eef_command_chunk_delta"
+action_fps = 30
+action_horizon = 50
+physical_action_dim = 10
+state_layout = "xyz3_rotation6d6_absolute_gripper1"
+rotation_6d_format = "rotation_matrix_first_two_columns_column_major"
+gripper_representation = "absolute"
+
+[policy_inference.safety]
+max_position_step_m = 0.05
+max_rotation_step_rad = 0.5
+min_gripper_position_m = 0.0
+max_gripper_position_m = 0.08
+max_gripper_step_m = 0.02
+
+[[devices]]
+name = "nero"
+driver = "agx-nero"
+executable = "/home/ubuntu/Github/rollio/robots/nero/.venv/bin/rollio-device-agx-nero"
+id = "can0"
+bus_root = "nero"
+interface = "can0"
+
+[[devices.channels]]
+channel_type = "arm"
+kind = "robot"
+mode = "disabled"
+dof = 7
+publish_states = [
+  "joint_position",
+  "joint_velocity",
+  "joint_effort",
+  "end_effector_pose",
+]
+recorded_states = ["joint_position"]
+control_frequency_hz = 250.0
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+mode = "disabled"
+dof = 1
+publish_states = ["parallel_position", "parallel_effort"]
+recorded_states = ["parallel_position"]
+control_frequency_hz = 250.0
+
+[devices.channels.command_defaults]
+parallel_mit_kp = [1.0]
+parallel_mit_kd = [0.5]
+
+[[devices]]
+name = "paxini"
+driver = "paxini-high-speed"
+id = "/dev/serial/by-id/usb-PaxiniAdapte3_Paxini__Adapter_D72A67755C10-if00"
+bus_root = "paxini"
+
+[[devices.channels]]
+channel_type = "tactile_left"
+kind = "sensor"
+publish_sensors = ["tactile_point_cloud2"]
+module_id = 5
+
+[[devices.channels]]
+channel_type = "tactile_right"
+kind = "sensor"
+publish_sensors = ["tactile_point_cloud2"]
+module_id = 9
+
+[[devices]]
+name = "d435i"
+driver = "realsense"
+executable = "/home/ubuntu/Github/rollio/cameras/build-amd64-debug/realsense/rollio-device-realsense"
+id = "233522074971"
+bus_root = "d435i"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+profile = { width = 640, height = 480, fps = 30, pixel_format = "yuyv" }
+
+[devices.channels.record]
+backend = "cpu"
+
+[devices.channels.preview_config]
+backend = "cpu"
+width = 640
+height = 480
+fps = 30
+
+[[devices]]
+name = "d405"
+driver = "realsense"
+executable = "/home/ubuntu/Github/rollio/cameras/build-amd64-debug/realsense/rollio-device-realsense"
+id = "218622278851"
+bus_root = "d405"
+
+[[devices.channels]]
+channel_type = "color"
+kind = "camera"
+profile = { width = 640, height = 480, fps = 30, pixel_format = "yuyv" }
+
+[devices.channels.record]
+backend = "cpu"
+
+[devices.channels.preview_config]
+backend = "cpu"
+width = 640
+height = 480
+fps = 30
+
+[[devices]]
+name = "policy"
+driver = "cmd"
+id = "virtual_nero_pi05"
+bus_root = "policy"
+
+[[devices.channels]]
+channel_type = "cartesian"
+kind = "robot"
+mode = "command-following"
+dof = 7
+publish_states = ["end_effector_pose"]
+recorded_states = []
+control_frequency_hz = 30.0
+record_enabled = false
+
+[[devices.channels]]
+channel_type = "gripper"
+kind = "robot"
+mode = "command-following"
+dof = 1
+publish_states = ["parallel_position"]
+recorded_states = []
+control_frequency_hz = 30.0
+record_enabled = false
+
+[devices.websocket]
+listen = "127.0.0.1:9100"
+max_clients = 2
+
+[[devices.observations]]
+device = "d435i"
+channel_type = "color"
+kind = "camera"
+bus_root = "d435i"
+stream = "preview"
+
+[[devices.observations]]
+device = "d405"
+channel_type = "color"
+kind = "camera"
+bus_root = "d405"
+stream = "preview"
+
+[[devices.observations]]
+device = "nero"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "joint_position"
+bus_root = "nero"
+
+[[devices.observations]]
+device = "nero"
+channel_type = "arm"
+kind = "robot_state"
+state_kind = "end_effector_pose"
+bus_root = "nero"
+
+[[devices.observations]]
+device = "nero"
+channel_type = "gripper"
+kind = "robot_state"
+state_kind = "parallel_position"
+bus_root = "nero"
+
+[[devices.observations]]
+device = "paxini"
+channel_type = "tactile_left"
+kind = "sensor"
+sensor_kind = "tactile_point_cloud2"
+bus_root = "paxini"
+
+[[devices.observations]]
+device = "paxini"
+channel_type = "tactile_right"
+kind = "sensor"
+sensor_kind = "tactile_point_cloud2"
+bus_root = "paxini"
+
+[[pairings]]
+leader_device = "policy"
+leader_channel_type = "cartesian"
+follower_device = "nero"
+follower_channel_type = "arm"
+mapping = "cartesian"
+leader_state = "end_effector_pose"
+follower_command = "end_pose"
+cartesian_base_transform = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+cartesian_position_scales = [1.0, 1.0, 1.0]
+ruckig_smoothing_enabled = false
+
+[[pairings]]
+leader_device = "policy"
+leader_channel_type = "gripper"
+follower_device = "nero"
+follower_channel_type = "gripper"
+mapping = "parallel"
+leader_state = "parallel_position"
+follower_command = "parallel_position"
+joint_scales = [1.0]
+ruckig_smoothing_enabled = false
+
+[assembler]
+staging_dir = "/dev/shm/rollio-nero-pi05-cartesian-real-infer"
+
+[storage]
+backend = "local"
+output_path = "./output/nero-pi05-cartesian-dual-rgb-real-infer"

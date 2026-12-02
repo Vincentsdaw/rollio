@@ -1,0 +1,9 @@
+[package]
+name = "rollio-build-info"
+version = "1.0.0"
+edition = "2021"
+description = "Compile-time build metadata (version, profile, build time) shared by every rollio binary."
+
+[lib]
+name = "rollio_build_info"
+path = "src/lib.rs"
