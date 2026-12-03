@@ -631,11 +631,13 @@ using rollio::realsense::TimingRow;
 class RealsenseFrameSink {
 public:
     RealsenseFrameSink(std::string channel_type, rollio::PixelFormat pixel_format,
-                       RsStreamSpec spec, std::shared_ptr<HardwareClockOffset> clock)
+                       RsStreamSpec spec, std::shared_ptr<HardwareClockOffset> clock,
+                       bool observe_clock)
         : channel_type_(std::move(channel_type)),
           pixel_format_(pixel_format),
           spec_(spec),
-          clock_(std::move(clock)) {}
+          clock_(std::move(clock)),
+          observe_clock_(observe_clock) {}
 
     virtual ~RealsenseFrameSink() = default;
 
@@ -657,12 +659,16 @@ protected:
     auto clock() -> HardwareClockOffset& {
         return *clock_;
     }
+    auto observes_clock() const -> bool {
+        return observe_clock_;
+    }
 
 private:
     std::string channel_type_;
     rollio::PixelFormat pixel_format_;
     RsStreamSpec spec_;
     std::shared_ptr<HardwareClockOffset> clock_;
+    bool observe_clock_;
 };
 
 template <typename Publisher>
@@ -671,8 +677,9 @@ public:
     RealsenseFrameSinkImpl(std::string channel_type, rollio::PixelFormat pixel_format,
                            RsStreamSpec spec, std::shared_ptr<HardwareClockOffset> clock,
                            Publisher publisher, const std::string& timing_dir,
-                           const std::string& identity)
-        : RealsenseFrameSink(std::move(channel_type), pixel_format, spec, std::move(clock)),
+                           const std::string& identity, bool observe_clock)
+        : RealsenseFrameSink(std::move(channel_type), pixel_format, spec, std::move(clock),
+                             observe_clock),
           publisher_(std::move(publisher)),
           timing_log_(timing_dir, identity) {}
 
@@ -733,8 +740,7 @@ public:
             if (!frame_timestamp_metadata_supported_) {
                 std::cerr << "rollio-device-realsense: warning: channel=" << channel_type()
                           << " does not expose RS2_FRAME_METADATA_FRAME_TIMESTAMP; falling "
-                             "back to frame.get_timestamp() (may include librealsense "
-                             "global-time smoothing artifacts)\n";
+                             "back to frame.get_timestamp() only if its domain is hardware clock\n";
             }
         }
         if (frame_timestamp_metadata_supported_) {
@@ -786,6 +792,17 @@ public:
                           << ", extended_device_us=" << timestamp_result.extended_us << ")\n";
             }
         } else {
+            if (log_timing)
+                timing.source = "sdk_fallback";
+            // SDK global/system time is not a hardware counter. Feeding it
+            // into the same device-clock estimator would apply a second,
+            // incompatible mapping (including SDK smoothing).
+            if (frame.get_frame_timestamp_domain() != RS2_TIMESTAMP_DOMAIN_HARDWARE_CLOCK) {
+                record_timing("unsupported_clock_domain");
+                throw std::runtime_error(
+                    "RealSense raw timestamp metadata unavailable and SDK timestamp is not "
+                    "hardware-clock domain; cannot safely align this stream");
+            }
             device_us = static_cast<int64_t>(frame.get_timestamp() * 1000.0);
             if (log_timing) {
                 timing.source = "sdk_fallback";
@@ -824,39 +841,54 @@ public:
             last_fallback_device_us_ = device_us;
         }
 
-        // Translate the device hardware-clock value to UNIX-epoch
-        // microseconds. The shared `HardwareClockOffset` is responsible
-        // for periodic re-anchoring so a long episode (10-20+ min) does
-        // not accumulate device-vs-host crystal drift.
+        // Use the clock snapshot at SDK delivery, before any sink processing.
+        // The estimator gradually follows the low-latency delivery envelope.
         rollio::realsense::ClockMapping mapping;
-        const auto unix_us = clock().to_unix_us(device_us, log_timing ? &mapping : nullptr);
+        std::optional<int64_t> mapped;
+        try {
+            mapped = clock().to_unix_us(device_us, delivery, &mapping, observes_clock());
+        } catch (const std::exception&) {
+            timing.mapping = mapping;
+            record_timing("clock_error");
+            throw;
+        }
         if (log_timing) {
             timing.mapping = mapping;
-            timing.mapped_unix_us = unix_us;
+            timing.mapped_unix_us = mapped;
+        }
+        if (!mapped) {
+            if (!calibration_warned_) {
+                calibration_warned_ = true;
+                std::cerr
+                    << "rollio-device-realsense: channel=" << channel_type()
+                    << " calibrating clock (at least 1 s / 8 samples); frames not yet published\n";
+            }
+            record_timing("clock_warmup");
+            return;
+        }
+        if (last_published_us_ == 0) {
+            std::cerr << "rollio-device-realsense: channel=" << channel_type()
+                      << " clock mapping ready method=steady_window_slew_v1 samples="
+                      << mapping.window_samples << '\n';
+        }
+        if (std::abs(mapping.residual_us) > 20000 &&
+            SteadyClock::now() - last_clock_warning_ >= std::chrono::seconds(5)) {
+            std::cerr << "rollio-device-realsense: warning: channel=" << channel_type()
+                      << " clock mapping still settling residual_us=" << mapping.residual_us
+                      << "; timestamp alignment is not yet reliable; inspect timing CSV\n";
+            last_clock_warning_ = SteadyClock::now();
         }
 
-        // Preserve the existing monotonicity guard. A hard offset refresh can
-        // include SDK delivery latency or a host clock step; record every clamp.
-        uint64_t timestamp_us = 0;
-        if (last_published_us_ != 0 && unix_us <= static_cast<int64_t>(last_published_us_)) {
-            const auto delta_us = static_cast<int64_t>(last_published_us_) - unix_us;
-            if (!nonmonotonic_warned_) {
-                nonmonotonic_warned_ = true;
-                std::cerr << "rollio-device-realsense: warning: non-monotonic timestamp on "
-                             "channel="
-                          << channel_type() << " (raw_unix_us=" << unix_us
-                          << ", last_published_us=" << last_published_us_
-                          << ", backward_step_us=" << delta_us
-                          << "); bumping by 1 us to keep the stream strictly increasing. "
-                             "Subsequent occurrences are silenced.\n";
-            }
-            timestamp_us = last_published_us_ + 1;
-            timestamp_clamp_count_ += 1;
-            if (log_timing)
-                timing.clamp_adjustment_us = static_cast<int64_t>(timestamp_us) - unix_us;
-        } else {
-            timestamp_us = static_cast<uint64_t>(std::max<int64_t>(0, unix_us));
+        // Do not conceal mapping failures by manufacturing near-duplicate PTS.
+        const auto unix_us = *mapped;
+        if (unix_us <= 0 ||
+            (last_published_us_ != 0 && unix_us <= static_cast<int64_t>(last_published_us_))) {
+            record_timing("clock_error");
+            throw std::runtime_error(
+                "RealSense mapped timestamp regressed; no +1 us clamp applied; restart capture to "
+                "recalibrate");
         }
+        const auto timestamp_us = static_cast<uint64_t>(unix_us);
         last_published_us_ = timestamp_us;
 
         auto sample = publisher_.loan_slice_uninit(payload_size).value();
@@ -889,7 +921,9 @@ public:
                       << " duplicates_dropped=" << duplicate_drop_count_
                       << " out_of_order_dropped=" << out_of_order_drop_count_
                       << " timestamp_wraps=" << timestamp_wrap_count_
-                      << " timestamp_clamps=" << timestamp_clamp_count_ << " active=true\n";
+                      << " timestamp_clamps=" << timestamp_clamp_count_
+                      << " clock_residual_us=" << mapping.residual_us
+                      << " clock_sample_rejected=" << mapping.sample_rejected << " active=true\n";
             last_status_ = SteadyClock::now();
         }
     }
@@ -910,7 +944,8 @@ private:
     uint64_t timestamp_clamp_count_{0};
     bool duplicate_drop_warned_{false};
     bool out_of_order_drop_warned_{false};
-    bool nonmonotonic_warned_{false};
+    bool calibration_warned_{false};
+    SteadyClock::time_point last_clock_warning_{SteadyClock::now() - std::chrono::seconds(5)};
 };
 
 auto run_realsense(const rollio::BinaryDeviceConfig& config, bool dry_run) -> int {
@@ -968,10 +1003,11 @@ auto run_realsense(const rollio::BinaryDeviceConfig& config, bool dry_run) -> in
     set_log_level_from_env_or(LogLevel::Info);
     auto node = NodeBuilder().create<ServiceType::Ipc>().value();
 
-    // Keep the existing shared 5 s offset refresh for baseline diagnostics.
-    // Its jumps also include host delivery/processing delay, not just drift.
+    // Hardware metadata channels share one device clock. The first configured
+    // stream supplies calibration samples; others only use its mapping. This
+    // avoids mixing different exposures if a frameset omits that stream.
     const auto timing_dir = TimingCsv::directory_from_env();
-    auto clock = std::make_shared<HardwareClockOffset>(std::chrono::seconds(5));
+    auto clock = std::make_shared<HardwareClockOffset>();
 
     std::vector<std::unique_ptr<RealsenseFrameSink>> sinks;
     sinks.reserve(channels.size());
@@ -996,7 +1032,7 @@ auto run_realsense(const rollio::BinaryDeviceConfig& config, bool dry_run) -> in
 
         sinks.push_back(std::make_unique<RealsenseFrameSinkImpl<decltype(publisher)>>(
             ch.channel_type, ch.profile.pixel_format, ch.rs, clock, std::move(publisher),
-            timing_dir, config.id + "-" + config.bus_root + "-" + ch.channel_type));
+            timing_dir, config.id + "-" + config.bus_root + "-" + ch.channel_type, sinks.empty()));
     }
 
     const auto control_service_name = ServiceName::create(rollio::CONTROL_EVENTS_SERVICE).value();
@@ -1035,11 +1071,10 @@ auto run_realsense(const rollio::BinaryDeviceConfig& config, bool dry_run) -> in
 
         rs2::frameset frames;
         FrameDelivery delivery;
-        const auto wait_start_us = timing_dir.empty() ? 0 : rollio::realsense::monotonic_us_now();
+        const auto wait_start_us = rollio::realsense::monotonic_us_now();
         try {
             frames = pipeline.wait_for_frames(1000);
-            if (!timing_dir.empty())
-                delivery = rollio::realsense::capture_delivery(wait_start_us);
+            delivery = rollio::realsense::capture_delivery(wait_start_us);
         } catch (const rs2::error& error) {
             if (!is_transient_wait_timeout(error)) {
                 throw;
