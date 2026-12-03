@@ -11,7 +11,9 @@
 //! the same `…/recording-packets` topic this runtime publishes and muxes
 //! the final video container itself.
 
-use crate::codec::{open_session, CodecSessionParams, EncoderSession, OwnedFrame};
+use crate::codec::{
+    open_session, CodecSessionParams, EncodedPacketSink, EncoderSession, OwnedFrame,
+};
 use crate::error::{map_iceoryx_error, EncoderError, Result};
 use crate::sink::IpcRecordingSink;
 use iceoryx2::prelude::*;
@@ -62,7 +64,10 @@ fn classify(ts_us: u64, start_us: u64, stop_us: Option<u64>) -> FrameAction {
     }
 }
 
-enum WorkerControl {
+// Control boundaries and frames share one FIFO. Separate queues let a later
+// Start/Shutdown overtake frames that were already accepted for an episode.
+enum WorkerMessage {
+    Frame(OwnedFrame),
     RecordingStart {
         episode_index: u32,
         controller_ts_us: u64,
@@ -136,22 +141,20 @@ pub fn run(config: EncoderRuntimeConfigV2) -> Result<()> {
         .create()
         .map_err(map_iceoryx_error)?;
 
-    let (frame_tx, frame_rx) = mpsc::sync_channel(recording.queue_size as usize);
-    let (control_tx, control_rx) = mpsc::channel();
+    let (worker_tx, worker_rx) = mpsc::sync_channel(recording.queue_size.max(1) as usize);
     let (event_tx, event_rx) = mpsc::channel();
 
     let worker_config = config.clone();
     let worker = thread::Builder::new()
         .name("rollio-encoder-recording".to_string())
-        .spawn(move || worker_main(worker_config, control_rx, frame_rx, event_tx))
+        .spawn(move || worker_main(worker_config, worker_rx, event_tx))
         .map_err(|error| EncoderError::message(format!("failed to spawn worker: {error}")))?;
 
     let mut recording_active = false;
     // Recording window `[window_start_us, window_stop_us]` from the controller's
     // `RecordingStart`/`RecordingStop` `controller_ts_us`. Frames are clipped to
-    // this window at the forwarding gate (by capture `timestamp_us`), so every
-    // channel's episode begins/ends on the same wall-clock instant regardless of
-    // pre-roll buffering or pipeline latency.
+    // this window at the forwarding gate (by capture `timestamp_us`). Each
+    // camera keeps its actual sampling offset within the shared interval.
     let mut window_start_us: u64 = 0;
     let mut window_stop_us: Option<u64> = None;
     let mut stop_deadline: Option<Instant> = None;
@@ -162,7 +165,7 @@ pub fn run(config: EncoderRuntimeConfigV2) -> Result<()> {
         while let Ok(event) = event_rx.try_recv() {
             match event {
                 WorkerEvent::Error(message) => {
-                    let _ = control_tx.send(WorkerControl::Shutdown);
+                    let _ = worker_tx.send(WorkerMessage::Shutdown);
                     let _ = worker.join();
                     return Err(EncoderError::message(message));
                 }
@@ -176,8 +179,8 @@ pub fn run(config: EncoderRuntimeConfigV2) -> Result<()> {
                     episode_index,
                     controller_ts_us,
                 } => {
-                    control_tx
-                        .send(WorkerControl::RecordingStart {
+                    worker_tx
+                        .send(WorkerMessage::RecordingStart {
                             episode_index: *episode_index,
                             controller_ts_us: *controller_ts_us,
                         })
@@ -231,12 +234,12 @@ pub fn run(config: EncoderRuntimeConfigV2) -> Result<()> {
                 header,
                 payload: sample.payload().to_vec(),
             };
-            match frame_tx.try_send(owned) {
+            match worker_tx.try_send(WorkerMessage::Frame(owned)) {
                 Ok(()) => {}
                 Err(mpsc::TrySendError::Full(_frame)) => {
                     publish_backpressure(&backpressure_publisher, &config.process_id)?;
-                    control_tx
-                        .send(WorkerControl::DroppedFrame)
+                    worker_tx
+                        .send(WorkerMessage::DroppedFrame)
                         .map_err(|error| {
                             EncoderError::message(format!(
                                 "failed to signal dropped frame: {error}"
@@ -255,8 +258,8 @@ pub fn run(config: EncoderRuntimeConfigV2) -> Result<()> {
         // frame) or the tail grace expires (camera went quiet after stop).
         let tail_timed_out = stop_deadline.is_some_and(|deadline| Instant::now() >= deadline);
         if window_stop_us.is_some() && (window_drained || tail_timed_out) {
-            control_tx
-                .send(WorkerControl::RecordingStop)
+            worker_tx
+                .send(WorkerMessage::RecordingStop)
                 .map_err(|error| {
                     EncoderError::message(format!("failed to signal worker: {error}"))
                 })?;
@@ -266,7 +269,7 @@ pub fn run(config: EncoderRuntimeConfigV2) -> Result<()> {
         }
 
         if request_shutdown {
-            control_tx.send(WorkerControl::Shutdown).map_err(|error| {
+            worker_tx.send(WorkerMessage::Shutdown).map_err(|error| {
                 EncoderError::message(format!("failed to signal worker: {error}"))
             })?;
             recording_active = false;
@@ -289,8 +292,7 @@ struct PendingEpisode {
 
 fn worker_main(
     config: EncoderRuntimeConfigV2,
-    control_rx: mpsc::Receiver<WorkerControl>,
-    frame_rx: mpsc::Receiver<OwnedFrame>,
+    worker_rx: mpsc::Receiver<WorkerMessage>,
     event_tx: mpsc::Sender<WorkerEvent>,
 ) -> Result<()> {
     let recording = config
@@ -314,95 +316,68 @@ fn worker_main(
         16 * 1024 * 1024,
     )?;
 
+    let result = worker_loop(&config, worker_rx, &event_tx, &mut sink);
+    if let Err(error) = &result {
+        let _ = event_tx.send(WorkerEvent::Error(error.to_string()));
+    }
+    result
+}
+
+fn worker_loop(
+    config: &EncoderRuntimeConfigV2,
+    worker_rx: mpsc::Receiver<WorkerMessage>,
+    event_tx: &mpsc::Sender<WorkerEvent>,
+    sink: &mut dyn EncodedPacketSink,
+) -> Result<()> {
+    let recording = config.recording.as_ref().expect("recording config");
     let mut pending_episode: Option<PendingEpisode> = None;
     let mut active_session: Option<EncoderSession> = None;
-    let mut stop_after_drain = false;
-
-    loop {
-        while let Ok(control) = control_rx.try_recv() {
-            match control {
-                WorkerControl::RecordingStart {
+    while let Ok(message) = worker_rx.recv() {
+        match message {
+            WorkerMessage::RecordingStart {
+                episode_index,
+                controller_ts_us,
+            } => {
+                if let Some(session) = active_session.take() {
+                    session.finish(sink)?;
+                }
+                pending_episode = Some(PendingEpisode {
                     episode_index,
                     controller_ts_us,
-                } => {
-                    if let Some(session) = active_session.take() {
-                        if let Err(error) = session.finish(&mut sink) {
-                            let _ = event_tx.send(WorkerEvent::Error(error.to_string()));
-                            return Err(error);
-                        }
-                    }
-                    pending_episode = Some(PendingEpisode {
-                        episode_index,
-                        controller_ts_us,
-                    });
-                    stop_after_drain = false;
-                }
-                WorkerControl::RecordingStop => {
-                    stop_after_drain = true;
-                }
-                WorkerControl::DroppedFrame => {
-                    if let Some(session) = active_session.as_mut() {
-                        session.record_dropped();
-                    }
-                }
-                WorkerControl::Shutdown => {
-                    if let Some(session) = active_session.take() {
-                        if let Err(error) = session.finish(&mut sink) {
-                            let _ = event_tx.send(WorkerEvent::Error(error.to_string()));
-                            return Err(error);
-                        }
-                    }
-                    let _ = event_tx.send(WorkerEvent::ShutdownComplete);
-                    return Ok(());
+                });
+            }
+            WorkerMessage::Frame(frame) => {
+                handle_frame(
+                    config,
+                    recording,
+                    &frame,
+                    &mut active_session,
+                    &pending_episode,
+                    sink,
+                )?;
+            }
+            WorkerMessage::RecordingStop => {
+                // FIFO ordering guarantees every accepted tail frame has been
+                // encoded before this boundary, even if the next Start is queued.
+                pending_episode = None;
+                if let Some(session) = active_session.take() {
+                    session.finish(sink)?;
                 }
             }
-        }
-
-        let mut processed_any_frame = false;
-        while let Ok(frame) = frame_rx.try_recv() {
-            processed_any_frame = true;
-            handle_frame(
-                &config,
-                recording,
-                &frame,
-                &mut active_session,
-                &pending_episode,
-                &mut sink,
-            )?;
-        }
-
-        if !processed_any_frame {
-            match frame_rx.recv_timeout(Duration::from_millis(10)) {
-                Ok(frame) => {
-                    processed_any_frame = true;
-                    handle_frame(
-                        &config,
-                        recording,
-                        &frame,
-                        &mut active_session,
-                        &pending_episode,
-                        &mut sink,
-                    )?;
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = event_tx.send(WorkerEvent::ShutdownComplete);
-                    return Ok(());
+            WorkerMessage::DroppedFrame => {
+                if let Some(session) = active_session.as_mut() {
+                    session.record_dropped();
                 }
             }
-        }
-
-        if stop_after_drain && !processed_any_frame {
-            pending_episode = None;
-            if let Some(session) = active_session.take() {
-                if let Err(error) = session.finish(&mut sink) {
-                    let _ = event_tx.send(WorkerEvent::Error(error.to_string()));
-                    return Err(error);
-                }
-            }
-            stop_after_drain = false;
+            WorkerMessage::Shutdown => break,
         }
     }
+    // Both explicit shutdown and producer disconnect flush accepted frames.
+    if let Some(session) = active_session.take() {
+        session.finish(sink)?;
+    }
+    let _ = event_tx.send(WorkerEvent::ShutdownComplete);
+    Ok(())
 }
 
 fn handle_frame(
@@ -411,7 +386,7 @@ fn handle_frame(
     frame: &OwnedFrame,
     active_session: &mut Option<EncoderSession>,
     pending_episode: &Option<PendingEpisode>,
-    sink: &mut IpcRecordingSink,
+    sink: &mut dyn EncodedPacketSink,
 ) -> Result<()> {
     if active_session.is_none() {
         let Some(episode) = pending_episode.as_ref() else {
@@ -451,7 +426,165 @@ fn publish_backpressure(
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, FrameAction};
+    use super::*;
+    use rollio_types::messages::{EncodedPacketHeader, PixelFormat};
+
+    enum MockSinkCall {
+        Packet { header: EncodedPacketHeader },
+        Eos { header: EncodedPacketHeader },
+    }
+
+    #[derive(Default)]
+    struct MockSink {
+        calls: Vec<MockSinkCall>,
+    }
+
+    impl EncodedPacketSink for MockSink {
+        fn write_packet(&mut self, header: EncodedPacketHeader, _: &[u8]) -> Result<()> {
+            self.calls.push(MockSinkCall::Packet { header });
+            Ok(())
+        }
+        fn write_eos(&mut self, header: EncodedPacketHeader) -> Result<()> {
+            self.calls.push(MockSinkCall::Eos { header });
+            Ok(())
+        }
+    }
+
+    fn test_config() -> EncoderRuntimeConfigV2 {
+        serde_json::from_value(serde_json::json!({
+            "process_id": "test.recording", "channel_id": "test/depth",
+            "frame_topic": "test/depth/frames", "role": "recording",
+            "recording": {"codec": "rvl", "backend": "cpu", "fps": 30,
+                "packet_topic": "test/depth/packets", "queue_size": 16}
+        }))
+        .unwrap()
+    }
+
+    fn depth_frame(timestamp_us: u64) -> OwnedFrame {
+        OwnedFrame {
+            header: CameraFrameHeader {
+                timestamp_us,
+                width: 2,
+                height: 2,
+                pixel_format: PixelFormat::Depth16,
+                frame_index: timestamp_us,
+            },
+            payload: vec![1, 0, 2, 0, 3, 0, 4, 0],
+        }
+    }
+
+    #[test]
+    fn shutdown_encodes_already_queued_frames_before_eos() {
+        let (worker_tx, worker_rx) = mpsc::sync_channel(16);
+        let (event_tx, _) = mpsc::channel();
+        worker_tx
+            .send(WorkerMessage::RecordingStart {
+                episode_index: 1,
+                controller_ts_us: START,
+            })
+            .unwrap();
+        worker_tx
+            .send(WorkerMessage::Frame(depth_frame(START + 10)))
+            .unwrap();
+        worker_tx.send(WorkerMessage::Shutdown).unwrap();
+        drop(worker_tx);
+        let mut sink = MockSink::default();
+        worker_loop(&test_config(), worker_rx, &event_tx, &mut sink).unwrap();
+        assert_eq!(
+            sink.calls.len(),
+            2,
+            "queued frame and EOS must both be emitted"
+        );
+        assert!(matches!(&sink.calls[0], MockSinkCall::Packet { header, .. }
+            if header.episode_index == 1 && header.pts_us == 10));
+        assert!(matches!(&sink.calls[1], MockSinkCall::Eos { header }
+            if header.episode_index == 1));
+    }
+
+    #[test]
+    fn queued_frames_keep_their_episode_across_rapid_restart() {
+        let (worker_tx, worker_rx) = mpsc::sync_channel(16);
+        let (event_tx, _) = mpsc::channel();
+        for episode_index in 1..=2 {
+            let start = u64::from(episode_index) * START;
+            worker_tx
+                .send(WorkerMessage::RecordingStart {
+                    episode_index,
+                    controller_ts_us: start,
+                })
+                .unwrap();
+            worker_tx
+                .send(WorkerMessage::Frame(depth_frame(start + 10)))
+                .unwrap();
+            worker_tx.send(WorkerMessage::RecordingStop).unwrap();
+        }
+        drop(worker_tx);
+        let mut sink = MockSink::default();
+        worker_loop(&test_config(), worker_rx, &event_tx, &mut sink).unwrap();
+        let packets: Vec<_> = sink
+            .calls
+            .iter()
+            .filter_map(|call| match call {
+                MockSinkCall::Packet { header, .. } => Some((header.episode_index, header.pts_us)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(packets, vec![(1, 10), (2, 10)]);
+        assert_eq!(
+            sink.calls.len(),
+            4,
+            "each episode must finish after its own frame"
+        );
+    }
+
+    #[test]
+    fn producer_disconnect_flushes_the_last_episode() {
+        let (worker_tx, worker_rx) = mpsc::sync_channel(16);
+        let (event_tx, event_rx) = mpsc::channel();
+        worker_tx
+            .send(WorkerMessage::RecordingStart {
+                episode_index: 1,
+                controller_ts_us: START,
+            })
+            .unwrap();
+        worker_tx
+            .send(WorkerMessage::Frame(depth_frame(START + 10)))
+            .unwrap();
+        drop(worker_tx);
+        let mut sink = MockSink::default();
+        worker_loop(&test_config(), worker_rx, &event_tx, &mut sink).unwrap();
+        assert_eq!(sink.calls.len(), 2);
+        assert!(matches!(&sink.calls[1], MockSinkCall::Eos { header }
+            if header.episode_index == 1));
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(WorkerEvent::ShutdownComplete)
+        ));
+    }
+
+    #[test]
+    fn frames_after_stop_do_not_reopen_the_finished_episode() {
+        let (worker_tx, worker_rx) = mpsc::sync_channel(16);
+        let (event_tx, _) = mpsc::channel();
+        worker_tx
+            .send(WorkerMessage::RecordingStart {
+                episode_index: 1,
+                controller_ts_us: START,
+            })
+            .unwrap();
+        worker_tx
+            .send(WorkerMessage::Frame(depth_frame(START + 10)))
+            .unwrap();
+        worker_tx.send(WorkerMessage::RecordingStop).unwrap();
+        worker_tx
+            .send(WorkerMessage::Frame(depth_frame(START + 20)))
+            .unwrap();
+        drop(worker_tx);
+        let mut sink = MockSink::default();
+        worker_loop(&test_config(), worker_rx, &event_tx, &mut sink).unwrap();
+        assert_eq!(sink.calls.len(), 2);
+        assert!(matches!(&sink.calls[1], MockSinkCall::Eos { .. }));
+    }
 
     const START: u64 = 1_000;
     const STOP: u64 = 2_000;

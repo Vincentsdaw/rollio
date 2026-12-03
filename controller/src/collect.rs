@@ -67,6 +67,16 @@ pub fn run(args: CollectArgs) -> Result<(), Box<dyn Error>> {
         state_dir.as_path(),
         &current_exe_dir,
     )?;
+    if args.check_resume {
+        match crate::dataset_resume::probe_resume(&config, &invocation_cwd)? {
+            Some(hint) => println!(
+                "stored episodes: {}, next recording index: {}",
+                hint.prior_stored_episode_count, hint.next_episode_index
+            ),
+            None => println!("no prior episodes"),
+        }
+        return Ok(());
+    }
     run_with_config(
         config,
         workspace_root,
@@ -90,6 +100,8 @@ fn run_with_config(
     let child_working_dir = state_dir.as_path();
     let current_exe_dir = current_exe_dir.as_path();
     let invocation_cwd = invocation_cwd.as_path();
+    // Reject incompatible output before opening IPC or starting hardware processes.
+    let resume_hint = crate::dataset_resume::probe_resume(&config, invocation_cwd)?;
     let poll_interval = Duration::from_millis(config.controller.child_poll_interval_ms);
     let shutdown_timeout =
         Duration::from_millis(config.controller.shutdown_timeout_ms).max(Duration::from_secs(30));
@@ -148,7 +160,7 @@ fn run_with_config(
     )?;
 
     let mut lifecycle = EpisodeLifecycle::default();
-    if let Some(hint) = crate::dataset_resume::probe_resume(&config, invocation_cwd)? {
+    if let Some(hint) = resume_hint {
         eprintln!(
             "rollio: resuming dataset at episode_index {} ({} episodes already on disk)",
             hint.next_episode_index, hint.prior_stored_episode_count

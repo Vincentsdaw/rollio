@@ -148,6 +148,18 @@ describe("useControlSocket", () => {
     expect(result.current.episodeExtraParamsError).toBeNull();
   });
 
+  it("receives group telemetry without sending commands and clears it on disconnect", () => {
+    vi.useFakeTimers();
+    const {sockets, factory}=createFakeWebSocketFactory();
+    const {result}=renderHook(()=>useControlSocket("ws://localhost/control", {websocketFactory:factory,mode:"observe"}));
+    const group={type:"teleop_status",group_id:"dual",timestamp_us:Date.now()*1000,phase:"stable",target_mode:"disabled",members:[{id:"piper_left/arm",mode:"disabled"}],following_permitted:false,can_toggle:true,toggle_disabled_following:true,blockers:["not_command_following"]};
+    act(()=>{sockets[0].open();sockets[0].emitMessage(JSON.stringify(group));vi.advanceTimersByTime(20);});
+    expect(result.current.teleopStatus).toEqual([group]);
+    expect(sockets[0].sent).toEqual([]);
+    act(()=>sockets[0].close());
+    expect(result.current.teleopStatus).toEqual([]);
+  });
+
   it("tracks episode lifecycle event messages", async () => {
     vi.useFakeTimers();
     const { sockets, factory } = createFakeWebSocketFactory();

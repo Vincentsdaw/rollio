@@ -33,6 +33,47 @@ describe("App", () => {
     vi.useRealTimers();
   });
 
+  it("shows recording feedback prominently in the main collection page", () => {
+    vi.useFakeTimers();
+    const control = createFakeWebSocketFactory();
+    const preview = createFakeWebSocketFactory();
+    render(<App runtimeConfig={runtimeConfigStub()} controlSocketOptions={{websocketFactory: control.factory}}
+      previewSocketOptions={{websocketFactory: preview.factory}} />);
+    act(() => {control.sockets[0].open(); control.sockets[0].emitMessage(JSON.stringify({type:'episode_status',state:'recording',elapsed_ms:4200,episode_count:1})); vi.advanceTimersByTime(20);});
+    expect(screen.getByLabelText('录制状态与保存结果').textContent).toContain('正在录制');
+    expect(screen.getByText('4.2 s')).toBeTruthy();
+    act(() => {control.sockets[0].emitMessage(JSON.stringify({type:'episode_status',state:'pending',elapsed_ms:4200,episode_count:1})); vi.advanceTimersByTime(20);});
+    expect(screen.getByText('待确认保存')).toBeTruthy();
+  });
+
+  it("features the selected camera and keeps joint details collapsed", async () => {
+    vi.useFakeTimers();
+    const control = createFakeWebSocketFactory();
+    const preview = createFakeWebSocketFactory();
+    const { container } = render(<App runtimeConfig={runtimeConfigStub()}
+      controlSocketOptions={{ websocketFactory: control.factory }}
+      previewSocketOptions={{ websocketFactory: preview.factory }} />);
+    await act(async () => {
+      preview.sockets[0].open();
+      preview.sockets[0].emitMessage(JSON.stringify({
+        type: "stream_info", cameras: ["wrist_left/color", "third_person/color", "wrist_right/color"].map(name => ({ name })),
+        robots: ["piper_left/arm"], preview_output_mode: "jpeg",
+      }));
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    const tiles = () => [...container.querySelectorAll(".camera-grid--featured .panel__header")].map(tile => tile.textContent);
+    expect(tiles()).toEqual(["第三视角", "左腕相机", "右腕相机"]);
+    const rightWrist = screen.getByRole("button", {name: "右腕相机"});
+    fireEvent.click(rightWrist);
+    expect(rightWrist.getAttribute("aria-pressed")).toBe("true");
+    expect(tiles()).toEqual(["右腕相机", "左腕相机", "第三视角"]);
+    const details = container.querySelector(".robot-panels")?.closest("details");
+    expect(details?.open).toBe(false);
+    fireEvent.click(screen.getByText("设备明细与采集设置", {exact: false}));
+    expect(details?.open).toBe(true);
+    expect(control.sockets[0].sent.some(msg => msg.includes("episode_trigger"))).toBe(false);
+  });
+
   it("switches between wide and narrow layouts", () => {
     setViewport(1300, 900);
     const control = createFakeWebSocketFactory();
@@ -80,8 +121,10 @@ describe("App", () => {
     await act(async () => {
       preview.sockets[0].open();
       control.sockets[0].open();
-      await Promise.resolve();
-      await vi.advanceTimersByTimeAsync(1);
+      preview.sockets[0].emitMessage(JSON.stringify({type:"stream_info", robots:[], cameras:[
+        {name:"wrist_left/color"}, {name:"wrist_right/color"}, {name:"third_person/color"},
+      ]}));
+      await vi.advanceTimersByTimeAsync(32);
     });
 
     expect(preview.sockets[0].sent).toContain(
@@ -104,10 +147,7 @@ describe("App", () => {
         return (
           parsed.type === "command" &&
           parsed.action === "set_preview_size" &&
-          typeof parsed.width === "number" &&
-          parsed.width > 0 &&
-          typeof parsed.height === "number" &&
-          parsed.height > 0
+          parsed.width === 640 && parsed.height === 480
         );
       }),
     ).toBe(true);

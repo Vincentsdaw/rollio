@@ -11,9 +11,9 @@ import {
   type DataloopConfigStateMessage,
   type EpisodeExtraParamsErrorMessage,
   type EpisodeExtraParamsStateMessage,
-  type EpisodeReadyMessage,
+  type EpisodeLifecycleMessage,
   type EpisodeStatusMessage,
-  type EpisodeStoredMessage,
+  type TeleopStatusMessage,
   type RobotStateKind,
   type RobotStateMessage,
   type SensorImuMessage,
@@ -157,8 +157,9 @@ export function sharedTactileScaleMax(
 }
 
 export interface ControlSocketState {
+  teleopStatus: TeleopStatusMessage[];
   episodeStatus: EpisodeStatusMessage | null;
-  latestEpisodeLifecycle: EpisodeReadyMessage | EpisodeStoredMessage | null;
+  latestEpisodeLifecycle: EpisodeLifecycleMessage | null;
   episodeExtraParams: EpisodeExtraParamsStateMessage | null;
   episodeExtraParamsError: EpisodeExtraParamsErrorMessage | null;
   dataloopConfig: DataloopConfigStateMessage | null;
@@ -403,11 +404,13 @@ export function useControlSocket(
   const mode = options.mode ?? "collect";
 
   const [connected, setConnected] = useState(false);
+  const [teleopStatus, setTeleopStatus] = useState<TeleopStatusMessage[]>([]);
+  const teleopStatusRef = useRef(new Map<string, TeleopStatusMessage>());
   const [episodeStatus, setEpisodeStatus] = useState<EpisodeStatusMessage | null>(
     null,
   );
   const [latestEpisodeLifecycle, setLatestEpisodeLifecycle] =
-    useState<EpisodeReadyMessage | EpisodeStoredMessage | null>(null);
+    useState<EpisodeLifecycleMessage | null>(null);
   const [episodeExtraParams, setEpisodeExtraParams] =
     useState<EpisodeExtraParamsStateMessage | null>(null);
   const [episodeExtraParamsError, setEpisodeExtraParamsError] =
@@ -420,7 +423,7 @@ export function useControlSocket(
 
   const episodeStatusRef = useRef<EpisodeStatusMessage | null>(null);
   const latestEpisodeLifecycleRef =
-    useRef<EpisodeReadyMessage | EpisodeStoredMessage | null>(null);
+    useRef<EpisodeLifecycleMessage | null>(null);
   const episodeExtraParamsRef = useRef<EpisodeExtraParamsStateMessage | null>(null);
   const episodeExtraParamsErrorRef =
     useRef<EpisodeExtraParamsErrorMessage | null>(null);
@@ -445,6 +448,14 @@ export function useControlSocket(
         setGauge("ws.control.connected", "Connected");
       } else {
         setGauge("ws.control.connected", "Disconnected");
+        // Reconnection must wait for fresh broadcasts, not revive an old recording/save state.
+        teleopStatusRef.current.clear();
+        setTeleopStatus([]);
+        episodeStatusRef.current = null;
+        latestEpisodeLifecycleRef.current = null;
+        setEpisodeStatus(null);
+        setLatestEpisodeLifecycle(null);
+
         setGauge("ws.episode_status", "Unavailable");
         setGauge("ws.episode_extra_params", "Unavailable");
         setGauge("ws.dataloop_config", "Unavailable");
@@ -456,7 +467,10 @@ export function useControlSocket(
       const parseStartMs = nowMs();
       const msg = parseJsonMessage(text);
       recordTiming("ws.control.parse", nowMs() - parseStartMs);
-      if (msg?.type === "episode_status") {
+      if (msg?.type === "teleop_status") {
+        teleopStatusRef.current.set(msg.group_id, msg);
+        dirtyRef.current = true;
+      } else if (msg?.type === "episode_status") {
         episodeStatusRef.current = msg;
         dirtyRef.current = true;
         setGauge("ws.episode_status", msg.state);
@@ -473,6 +487,11 @@ export function useControlSocket(
         setGauge("ws.episode_lifecycle", "stored");
         setGauge("ws.episode_lifecycle_index", msg.episode_index);
         setGauge("ws.episode_output_path", msg.output_path);
+      } else if (msg?.type === "episode_kept" || msg?.type === "episode_discarded") {
+        latestEpisodeLifecycleRef.current = msg;
+        dirtyRef.current = true;
+        setGauge("ws.episode_lifecycle", msg.type === "episode_kept" ? "saving" : "discarded");
+        setGauge("ws.episode_lifecycle_index", msg.episode_index);
       } else if (msg?.type === "episode_extra_params_state") {
         episodeExtraParamsRef.current = msg;
         episodeExtraParamsErrorRef.current = null;
@@ -543,6 +562,7 @@ export function useControlSocket(
     const flushInterval = window.setInterval(() => {
       if (!dirtyRef.current) return;
       dirtyRef.current = false;
+      setTeleopStatus([...teleopStatusRef.current.values()]);
       setEpisodeStatus(episodeStatusRef.current);
       setLatestEpisodeLifecycle(latestEpisodeLifecycleRef.current);
       setEpisodeExtraParams(episodeExtraParamsRef.current);
@@ -567,6 +587,7 @@ export function useControlSocket(
   }, [connected, mode, send]);
 
   return {
+    teleopStatus,
     episodeStatus,
     latestEpisodeLifecycle,
     episodeExtraParams,

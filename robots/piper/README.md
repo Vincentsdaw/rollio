@@ -131,7 +131,7 @@ robots/piper/.venv/bin/python -m unittest discover -s robots/piper/tests -p test
 
 | 操作 | Nero 参考配置 | 本章 PiPER 配置 |
 |---|---|---|
-| 右 A 按住至少 150 ms | 从 Disabled 稳定 3 s 后先进入 FreeDrive，之后在 FreeDrive 和 CommandFollowing 之间切换 | 手臂先完成启动回 Home，再报告 Disabled。两通道均为 0 并稳定 3 s 后，A 请求两路进入 CommandFollowing；两路回复 3、输入与路由健康后开放许可。再单按 A 请求两路回到 0。长按只触发一次，须松开才能再次切换 |
+| 右 A 按住至少 150 ms | 从 Disabled 稳定 3 s 后进入 CommandFollowing，之后在 Disabled 和 CommandFollowing 之间切换（不使用 FreeDrive／重力补偿） | 手臂先完成启动回 Home，再报告 Disabled。两通道均为 0 并稳定 3 s 后，A 请求两路进入 CommandFollowing；两路回复 3、输入与路由健康后开放许可。再单按 A 请求两路回到 0。长按只触发一次，须松开才能再次切换 |
 | 右 B 单按 | 无绑定 | 无绑定 |
 | 右 A+B | 同帧识别后立即撤权、解除 Grip 门控，向组成员请求 Disabled；Nero 的设备端将七轴沿 3 s 轨迹移到其折叠姿态，夹爪在进入 Disabled 时主动张到 100 mm | 同一套撤权流程。健康跟随时手臂返回六轴全零 Home；夹爪若已发过宽度命令则发送一次失能。两键都松开后才能重新按 A。夹持物可能因夹爪失能而掉落 |
 | 右 Grip | 阈值 0.7，按住时驱动相对位姿 | 相同。重新获得许可后先松开 Grip，再握住捕获新锚点 |

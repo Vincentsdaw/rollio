@@ -1,0 +1,10 @@
+0 [W] "Config::global_config()" 
+| No config file was loaded, a config with default values will be used. 
+rollio-storage-local-lerobot: received EpisodeReady episode=2 staging=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000002
+rollio-storage-local-lerobot: stored episode=2 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio-storage-local-lerobot: received EpisodeReady episode=3 staging=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000003
+rollio-storage-local-lerobot: stored episode=3 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio-storage-local-lerobot: received EpisodeReady episode=5 staging=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000005
+rollio-storage-local-lerobot: stored episode=5 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio-storage-local-lerobot: received EpisodeReady episode=6 staging=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000006
+rollio-storage-local-lerobot: stored episode=6 output=/home/www/Rollio/output/xrobot-piper-dual-v21

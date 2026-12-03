@@ -1,0 +1,38 @@
+rollio: timestamp_us=1796203363482701 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796203417333439 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796203456963535 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796203728608108 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796221226795124 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796221337940300 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796281828323943 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796282012313768 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796283337847315 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796283371840747 [RECORDING] episode=0 start_us=1796283371839971; X stops recording
+rollio: timestamp_us=1796283372743010 [PENDING] episode=0 stop_us=1796283372713079; recording stopped; X confirms save
+rollio: timestamp_us=1796283425667974 [SAVING] episode=0; save requested; waiting for storage confirmation
+rollio: timestamp_us=1796283425868453 [SAVED] episode=0 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio: timestamp_us=1796283710259017 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796283739647025 [RECORDING] episode=1 start_us=1796283739644751; X stops recording
+rollio: timestamp_us=1796283766000876 [PENDING] episode=1 stop_us=1796283765974735; recording stopped; X confirms save
+rollio: timestamp_us=1796283776224697 [SAVING] episode=1; save requested; waiting for storage confirmation
+rollio: timestamp_us=1796283778929473 [SAVED] episode=1 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio: timestamp_us=1796285960796546 collection ready; dataset=/home/www/Rollio/output/xrobot-piper-dual-v21 (recording starts only after Trigger)
+rollio: timestamp_us=1796286031661950 [RECORDING] episode=2 start_us=1796286031661282; X stops recording
+rollio: timestamp_us=1796286116738515 [PENDING] episode=2 stop_us=1796286116653286; recording stopped; X confirms save
+rollio: timestamp_us=1796286124155962 [SAVING] episode=2; save requested; waiting for storage confirmation
+rollio: timestamp_us=1796286133273688 [SAVED] episode=2 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio: timestamp_us=1796286222781483 [RECORDING] episode=3 start_us=1796286222781338; X stops recording
+rollio: timestamp_us=1796286296033531 [PENDING] episode=3 stop_us=1796286296033488; recording stopped; X confirms save
+rollio: timestamp_us=1796286297837692 [SAVING] episode=3; save requested; waiting for storage confirmation
+rollio: timestamp_us=1796286305752877 [SAVED] episode=3 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio: timestamp_us=1796286310567689 [RECORDING] episode=4 start_us=1796286310567654; X stops recording
+rollio: timestamp_us=1796286311369486 [PENDING] episode=4 stop_us=1796286311360752; recording stopped; X confirms save
+rollio: timestamp_us=1796286316181996 [DISCARDED] episode=4
+rollio: timestamp_us=1796286322701903 [RECORDING] episode=5 start_us=1796286322701859; X stops recording
+rollio: timestamp_us=1796286388937476 [PENDING] episode=5 stop_us=1796286388937403; recording stopped; X confirms save
+rollio: timestamp_us=1796286390440899 [SAVING] episode=5; save requested; waiting for storage confirmation
+rollio: timestamp_us=1796286397354134 [SAVED] episode=5 output=/home/www/Rollio/output/xrobot-piper-dual-v21
+rollio: timestamp_us=1796286410184571 [RECORDING] episode=6 start_us=1796286410184489; X stops recording
+rollio: timestamp_us=1796286470010104 [PENDING] episode=6 stop_us=1796286470010051; recording stopped; X confirms save
+rollio: timestamp_us=1796286475621859 [SAVING] episode=6; save requested; waiting for storage confirmation
+rollio: timestamp_us=1796286481833513 [SAVED] episode=6 output=/home/www/Rollio/output/xrobot-piper-dual-v21

@@ -1,0 +1,3 @@
+rollio: timestamp_us=1796283739647025 [RECORDING] episode=1 start_us=1796283739644751; X stops recording
+rollio: timestamp_us=1796283766000876 [PENDING] episode=1 stop_us=1796283765974735; recording stopped; X confirms save
+rollio: timestamp_us=1796283778929473 [SAVED] episode=1 output=/home/www/Rollio/output/xrobot-piper-dual-v21

@@ -26,6 +26,9 @@ pub enum Command {
 
 #[derive(Debug, Clone, Args)]
 pub struct CollectArgs {
+    /// Check dataset compatibility and print resume counters, then exit before starting services.
+    #[arg(long)]
+    pub check_resume: bool,
     #[arg(
         short = 'c',
         long = "config",

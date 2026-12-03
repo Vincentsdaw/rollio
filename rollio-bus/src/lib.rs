@@ -23,6 +23,9 @@ pub const EPISODE_STATUS_MAX_SUBSCRIBERS: usize = 8;
 pub const EPISODE_STATUS_MAX_NODES: usize = 8;
 pub const EPISODE_EXTRA_PARAMS_SERVICE: &str = "control/episode-extra-params";
 pub const SETUP_COMMAND_SERVICE: &str = "setup/command";
+/// Read-only control-group mode/permit snapshots (5 Hz).
+pub const TELEOP_STATUS_SERVICE: &str = "teleop/status";
+
 pub const SETUP_STATE_SERVICE: &str = "setup/state";
 pub const EPISODE_READY_SERVICE: &str = "assembler/episode-ready";
 pub const EPISODE_STORED_SERVICE: &str = "storage/episode-stored";

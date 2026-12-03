@@ -1,0 +1,265 @@
+{
+  "episode": {
+    "episode_index": 1,
+    "controller_start_us": 1796283739644751,
+    "controller_stop_us": 1796283765974735,
+    "length": 790,
+    "tasks": [
+      "collect"
+    ]
+  },
+  "duration_us": 26329984,
+  "videos": {
+    "third_person__color": {
+      "path": "/home/www/Rollio/output/xrobot-piper-dual-v21/videos/chunk-000/observation.images.third_person__color/episode_000001.mp4",
+      "sha256": "a5e5968d7f6d42419496562582992b60cc3d97c37262c6f1d8fb724b78e08bf6",
+      "frames": 790,
+      "first_pts_us": 7000,
+      "last_pts_us": 26314425,
+      "last_minus_controller_stop_us": -15559,
+      "frames_before_start": 0,
+      "frames_after_stop": 0,
+      "frame_gap_min_us": 31896,
+      "frame_gap_max_us": 36065,
+      "gaps_at_most_1ms": 0,
+      "gaps_over_50ms": 0,
+      "first_is_keyframe": true,
+      "decode_passed": true,
+      "decode_stderr": "",
+      "stream": {
+        "width": 640,
+        "height": 480,
+        "has_b_frames": 0,
+        "time_base": "1/1000000",
+        "start_time": "0.007000",
+        "duration": "26.307425",
+        "disposition": {
+          "default": 1,
+          "dub": 0,
+          "original": 0,
+          "comment": 0,
+          "lyrics": 0,
+          "karaoke": 0,
+          "forced": 0,
+          "hearing_impaired": 0,
+          "visual_impaired": 0,
+          "clean_effects": 0,
+          "attached_pic": 0,
+          "timed_thumbnails": 0
+        },
+        "tags": {
+          "language": "und",
+          "handler_name": "VideoHandler",
+          "vendor_id": "[0][0][0][0]"
+        }
+      }
+    },
+    "wrist_left__color": {
+      "path": "/home/www/Rollio/output/xrobot-piper-dual-v21/videos/chunk-000/observation.images.wrist_left__color/episode_000001.mp4",
+      "sha256": "c49dab6a94cf65f2979c8f014ad13590c3be4eb48f921b351c4676c6e5ffa53c",
+      "frames": 790,
+      "first_pts_us": 20000,
+      "last_pts_us": 26325708,
+      "last_minus_controller_stop_us": -4276,
+      "frames_before_start": 0,
+      "frames_after_stop": 0,
+      "frame_gap_min_us": 33338,
+      "frame_gap_max_us": 33343,
+      "gaps_at_most_1ms": 0,
+      "gaps_over_50ms": 0,
+      "first_is_keyframe": true,
+      "decode_passed": true,
+      "decode_stderr": "",
+      "stream": {
+        "width": 640,
+        "height": 480,
+        "has_b_frames": 0,
+        "time_base": "1/1000000",
+        "start_time": "0.020000",
+        "duration": "26.305708",
+        "disposition": {
+          "default": 1,
+          "dub": 0,
+          "original": 0,
+          "comment": 0,
+          "lyrics": 0,
+          "karaoke": 0,
+          "forced": 0,
+          "hearing_impaired": 0,
+          "visual_impaired": 0,
+          "clean_effects": 0,
+          "attached_pic": 0,
+          "timed_thumbnails": 0
+        },
+        "tags": {
+          "language": "und",
+          "handler_name": "VideoHandler",
+          "vendor_id": "[0][0][0][0]"
+        }
+      }
+    },
+    "wrist_right__color": {
+      "path": "/home/www/Rollio/output/xrobot-piper-dual-v21/videos/chunk-000/observation.images.wrist_right__color/episode_000001.mp4",
+      "sha256": "edbe2ced71a261a456780406be224327eeabc47f969eece57510a2460ed0d15e",
+      "frames": 791,
+      "first_pts_us": 13000,
+      "last_pts_us": 26352129,
+      "last_minus_controller_stop_us": 22145,
+      "frames_before_start": 0,
+      "frames_after_stop": 1,
+      "frame_gap_min_us": 33339,
+      "frame_gap_max_us": 33342,
+      "gaps_at_most_1ms": 0,
+      "gaps_over_50ms": 0,
+      "first_is_keyframe": true,
+      "decode_passed": true,
+      "decode_stderr": "",
+      "stream": {
+        "width": 640,
+        "height": 480,
+        "has_b_frames": 0,
+        "time_base": "1/1000000",
+        "start_time": "0.013000",
+        "duration": "26.339129",
+        "disposition": {
+          "default": 1,
+          "dub": 0,
+          "original": 0,
+          "comment": 0,
+          "lyrics": 0,
+          "karaoke": 0,
+          "forced": 0,
+          "hearing_impaired": 0,
+          "visual_impaired": 0,
+          "clean_effects": 0,
+          "attached_pic": 0,
+          "timed_thumbnails": 0
+        },
+        "tags": {
+          "language": "und",
+          "handler_name": "VideoHandler",
+          "vendor_id": "[0][0][0][0]"
+        }
+      }
+    }
+  },
+  "clock_logs": {
+    "left": {
+      "sampled_status_lines_in_recording": 26,
+      "mapping_v1_seen": true,
+      "max_abs_sampled_residual_us": 136,
+      "max_clamps": 0,
+      "max_out_of_order_drops": 0
+    },
+    "right": {
+      "sampled_status_lines_in_recording": 27,
+      "mapping_v1_seen": true,
+      "max_abs_sampled_residual_us": 126,
+      "max_clamps": 0,
+      "max_out_of_order_drops": 0
+    }
+  },
+  "raw_stream_windows": {
+    "piper_left__arm__end_effector_pose": {
+      "samples": 3348,
+      "first_us": -10034,
+      "last_us": 26349794,
+      "last_minus_stop_us": 19810,
+      "samples_after_stop": 3,
+      "timestamp_regressions": 0
+    },
+    "piper_left__arm__end_pose": {
+      "samples": 880,
+      "first_us": -2620158,
+      "last_us": 21509628,
+      "last_minus_stop_us": -4820356,
+      "samples_after_stop": 0,
+      "timestamp_regressions": 0
+    },
+    "piper_left__arm__joint_position": {
+      "samples": 3348,
+      "first_us": -10034,
+      "last_us": 26349794,
+      "last_minus_stop_us": 19810,
+      "samples_after_stop": 3,
+      "timestamp_regressions": 0
+    },
+    "piper_left__arm__joint_position_sent": {
+      "samples": 5267,
+      "first_us": -1625,
+      "last_us": 26328393,
+      "last_minus_stop_us": -1591,
+      "samples_after_stop": 0,
+      "timestamp_regressions": 0
+    },
+    "piper_left__gripper__parallel_position": {
+      "samples": 3348,
+      "first_us": -9966,
+      "last_us": 26349956,
+      "last_minus_stop_us": 19972,
+      "samples_after_stop": 3,
+      "timestamp_regressions": 0
+    },
+    "piper_left__gripper__parallel_position_sent": {
+      "samples": 2370,
+      "first_us": -1945,
+      "last_us": 26323003,
+      "last_minus_stop_us": -6981,
+      "samples_after_stop": 0,
+      "timestamp_regressions": 0
+    },
+    "piper_right__arm__end_effector_pose": {
+      "samples": 3326,
+      "first_us": -1705,
+      "last_us": 26347793,
+      "last_minus_stop_us": 17809,
+      "samples_after_stop": 3,
+      "timestamp_regressions": 0
+    },
+    "piper_right__arm__end_pose": {
+      "samples": 1824,
+      "first_us": -2611730,
+      "last_us": 21382842,
+      "last_minus_stop_us": -4947142,
+      "samples_after_stop": 0,
+      "timestamp_regressions": 0
+    },
+    "piper_right__arm__joint_position": {
+      "samples": 3326,
+      "first_us": -1705,
+      "last_us": 26347793,
+      "last_minus_stop_us": 17809,
+      "samples_after_stop": 3,
+      "timestamp_regressions": 0
+    },
+    "piper_right__arm__joint_position_sent": {
+      "samples": 5267,
+      "first_us": -4496,
+      "last_us": 26325531,
+      "last_minus_stop_us": -4453,
+      "samples_after_stop": 0,
+      "timestamp_regressions": 0
+    },
+    "piper_right__gripper__parallel_position": {
+      "samples": 3326,
+      "first_us": -1627,
+      "last_us": 26347899,
+      "last_minus_stop_us": 17915,
+      "samples_after_stop": 3,
+      "timestamp_regressions": 0
+    },
+    "piper_right__gripper__parallel_position_sent": {
+      "samples": 2370,
+      "first_us": -9539,
+      "last_us": 26320112,
+      "last_minus_stop_us": -9872,
+      "samples_after_stop": 0,
+      "timestamp_regressions": 0
+    }
+  },
+  "nearest_video_timestamp_spread_us": {
+    "p95": 29159,
+    "max": 29748
+  },
+  "strict_video_window_passed_with_1ms_mux_tolerance": false
+}

@@ -4,10 +4,9 @@ import { DebugPanel } from "./components/DebugPanel";
 import { InfoPanel } from "./components/InfoPanel";
 import { RobotStatePanel } from "./components/RobotStatePanel";
 import { SensorImuPanel } from "./components/SensorImuPanel";
-import { StatusBar } from "./components/StatusBar";
+import { RecordingStatus } from "./components/RecordingStatus";
 import { TactileHeatmapPanel } from "./components/TactileHeatmapPanel";
-import { TitleBar } from "./components/TitleBar";
-import { resolveCameraNames } from "./lib/camera-layout";
+import { cameraLabel, resolveCameraNames, isPiperCameraSet, PIPER_PREVIEW_SIZE } from "./lib/camera-layout";
 import { actionForInput } from "./lib/controls";
 import {
   nowMs,
@@ -189,7 +188,9 @@ export default function App({
   const viewport = useViewportSize();
   const wideLayout = isWideLayout(viewport.width);
   const {
+    teleopStatus,
     episodeStatus,
+    latestEpisodeLifecycle,
     episodeExtraParams,
     episodeExtraParamsError,
     dataloopConfig,
@@ -277,7 +278,12 @@ export default function App({
     episode_count: 0,
     elapsed_ms: 0,
   };
-  const health = connected ? ("normal" as const) : ("degraded" as const);
+  const [selectedCamera, setSelectedCamera] = useState("third_person/color");
+  const mainCamera = resolvedCameraNames.includes(selectedCamera) ? selectedCamera : resolvedCameraNames[0];
+  const threeViews = cameraData.length === 3;
+  const displayedCameras = threeViews
+    ? [...cameraData.filter(camera => camera.name === mainCamera), ...cameraData.filter(camera => camera.name !== mainCamera)]
+    : cameraData;
   const requestedPreviewTileSize =
     previewTileSize ??
     fallbackPreviewTileSize(viewport, resolvedCameraNames.length, wideLayout);
@@ -543,11 +549,13 @@ export default function App({
   // `set_preview_size` against any stream — the visualizer would log
   // a noisy rejection. The UI still tracks the latest negotiated tile
   // size locally so layout/rendering proceed normally.
+  const hasCameraInfo = Boolean(streamInfo?.cameras.length);
+  const piperPreview = isPiperCameraSet(streamInfo?.cameras ?? []);
   const scalingLocked =
-    streamInfo?.cameras?.some((camera) => camera.scaling_locked === true) ?? false;
+    streamInfo?.cameras?.some((camera) => camera.scaling_locked === true || camera.preview_resizable === false) ?? false;
 
   useEffect(() => {
-    if (!previewConnected) {
+    if (!previewConnected || !hasCameraInfo) {
       lastPreviewNegotiationKeyRef.current = null;
       return;
     }
@@ -558,11 +566,11 @@ export default function App({
       return;
     }
 
-    const negotiatedSize = negotiatePreviewDimensions(
+    const negotiatedSize = piperPreview ? PIPER_PREVIEW_SIZE : negotiatePreviewDimensions(
       requestedPreviewTileSize,
       window.devicePixelRatio || 1,
     );
-    const negotiationKey = buildPreviewNegotiationKey(
+    const negotiationKey = piperPreview ? "piper-640x480" : buildPreviewNegotiationKey(
       viewport.width,
       viewport.height,
       negotiatedSize,
@@ -591,6 +599,8 @@ export default function App({
     };
   }, [
     previewConnected,
+    hasCameraInfo,
+    piperPreview,
     requestedPreviewTileSize,
     scalingLocked,
     sendPreview,
@@ -667,105 +677,72 @@ export default function App({
   });
 
   return (
-    <div className="app-shell">
-      <TitleBar mode="Collect" />
+    <div className="app-shell collect-workspace">
+      <header className="collect-heading">
+        <h1>采集工作台</h1>
+        <div className="collect-connections" aria-label="通道连接状态">
+          <span data-connected={controlConnected}>{controlConnected ? "采集已连接" : "等待采集连接"}</span>
+          <span data-connected={previewConnected}>{previewConnected ? "预览已连接" : "等待预览连接"}</span>
+        </div>
+      </header>
+      <RecordingStatus compact teleopStatus={teleopStatus} connected={controlConnected} episode={episodeStatus} lifecycle={latestEpisodeLifecycle}
+        keyboardHint={`手柄按控制组配置操作。电脑键盘：${runtimeConfig.episodeKeyBindings.triggerKey.toUpperCase()} 开始／结束／确认，${runtimeConfig.episodeKeyBindings.abortKey.toUpperCase()} 丢弃（与手柄键位不同）。`} />
 
       <main className="app-main">
-        <section
-          className={`camera-layout ${wideLayout ? "camera-layout--wide" : "camera-layout--narrow"}`}
-        >
-          <div className="camera-layout__primary">
-            <CameraGrid cameras={cameraData} onPreviewSizeChange={handlePreviewSizeChange} />
+        <section className={`camera-layout camera-layout--${wideLayout ? "wide" : "narrow"}`} aria-label="相机画面">
+          <div className="collect-camera-heading">
+            <h2>实时画面</h2>
+            {threeViews && <div className="view-switch" role="group" aria-label="选择主画面">
+              {cameraData.map(camera => (
+                <button key={camera.name} type="button" aria-pressed={camera.name === mainCamera}
+                  onClick={() => setSelectedCamera(camera.name)}>{cameraLabel(camera.name)}</button>
+              ))}
+            </div>}
           </div>
-          {wideLayout ? (
-            <div className="camera-layout__sidebar">
-              <InfoPanel
-                connected={connected}
-                frames={frames}
-                orientation="vertical"
-                robotChannels={robotChannels}
-                streamInfo={streamInfo}
-              />
-              <EpisodeExtraParamsPanel
-                connected={connected}
-                dirty={extraParamsModified}
-                errorMessage={episodeExtraParamsError?.message ?? null}
-                onApply={handleExtraParamsApply}
-                onChange={handleExtraParamsChange}
-                onRevert={handleExtraParamsRevert}
-                pending={extraParamsPending}
-                persisted={episodeExtraParams?.persisted ?? false}
-                revision={episodeExtraParams?.revision ?? null}
-                value={extraParamsDraft}
-                validationError={
-                  extraParamsTouched ? parsedExtraParamsDraft.error : null
-                }
-                warningMessage={extraParamsWarning}
-              />
-              {dataloopEnabled ? (
-                <DataloopConfigPanel
-                  accessKeyHint={dataloopConfig?.access_key_hint ?? null}
-                  accessKeyPresent={dataloopConfig?.access_key_present ?? false}
-                  authMessage={dataloopConfig?.auth_message ?? null}
-                  authStatus={dataloopConfig?.auth_status ?? "unknown"}
-                  connected={connected}
-                  dirty={dataloopModified}
-                  errorMessage={dataloopConfigError?.message ?? null}
-                  keepBlocked={dataloopKeepBlocked}
-                  networkMessage={dataloopConfig?.network_message ?? null}
-                  networkStatus={dataloopConfig?.network_status ?? "unknown"}
-                  onApply={handleDataloopApply}
-                  onChange={handleDataloopDraftChange}
-                  onCheck={handleDataloopCheck}
-                  onRevert={handleDataloopRevert}
-                  pending={dataloopPending}
-                  persisted={dataloopConfig?.persisted ?? false}
-                  revision={dataloopConfig?.revision ?? null}
-                  value={dataloopDraft}
-                />
-              ) : null}
-            </div>
-          ) : null}
+          <CameraGrid cameras={displayedCameras} studio onPreviewSizeChange={handlePreviewSizeChange} />
         </section>
 
-        <section className="robot-panels">
-          {robotEntries.length > 0 ? (
-            robotEntries.map((channel) => (
-              <RobotStatePanel key={channel.name} channel={channel} />
-            ))
-          ) : (
-            <RobotStatePanel
-              channel={{
-                name: "robot_0",
-                states: {},
-                lastTimestampMs: 0,
-              }}
-            />
-          )}
-        </section>
-
-        {sensorEntries.length > 0 ? (
-          <section className="sensor-panels">
-            {sensorEntries.map((channel) =>
-              channel.kind === "tactile" ? (
-                <TactileHeatmapPanel
-                  key={channel.name}
-                  channel={channel}
-                  scaleMaxN={tactileScaleMaxN}
-                />
+        <details className="collect-details">
+          <summary>设备明细与采集设置
+            {extraParamsStartBlocked || dataloopKeepBlocked ? <span> · 有待处理设置</span> : null}
+          </summary>
+          <div className="collect-details__body">
+            <section className="robot-panels">
+              {robotEntries.length > 0 ? (
+                robotEntries.map((channel) => (
+                  <RobotStatePanel key={channel.name} channel={channel} />
+                ))
               ) : (
-                <SensorImuPanel
-                  key={channel.name}
-                  channel={channel}
-                  sampleRateHz={sensorInfoByName.get(channel.name)?.sample_rate_hz}
+                <RobotStatePanel
+                  channel={{
+                    name: "robot_0",
+                    states: {},
+                    lastTimestampMs: 0,
+                  }}
                 />
-              ),
-            )}
-          </section>
-        ) : null}
+              )}
+            </section>
 
-        {!wideLayout ? (
-          <>
+            {sensorEntries.length > 0 ? (
+              <section className="sensor-panels">
+                {sensorEntries.map((channel) =>
+                  channel.kind === "tactile" ? (
+                    <TactileHeatmapPanel
+                      key={channel.name}
+                      channel={channel}
+                      scaleMaxN={tactileScaleMaxN}
+                    />
+                  ) : (
+                    <SensorImuPanel
+                      key={channel.name}
+                      channel={channel}
+                      sampleRateHz={sensorInfoByName.get(channel.name)?.sample_rate_hz}
+                    />
+                  ),
+                )}
+              </section>
+            ) : null}
+
             <InfoPanel
               connected={connected}
               frames={frames}
@@ -809,24 +786,13 @@ export default function App({
                 value={dataloopDraft}
               />
             ) : null}
-          </>
-        ) : null}
+          </div>
+        </details>
 
         {showDebug ? (
           <DebugPanel snapshot={debugSnapshot} streamInfo={streamInfo} />
         ) : null}
       </main>
-
-      <StatusBar
-        connected={connected}
-        debugEnabled={showDebug}
-        elapsedMs={effectiveEpisodeStatus.elapsed_ms}
-        episodeCount={effectiveEpisodeStatus.episode_count}
-        episodeKeyBindings={runtimeConfig.episodeKeyBindings}
-        health={health}
-        mode="Collect"
-        state={effectiveEpisodeStatus.state}
-      />
     </div>
   );
 }

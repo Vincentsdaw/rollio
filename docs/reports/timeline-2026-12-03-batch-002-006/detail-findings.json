@@ -1,0 +1,199 @@
+{
+  "episodes": {
+    "2": {
+      "skew_bad_rows": [],
+      "video_gaps": [
+        {
+          "camera": "wrist_left__color-ffprobe",
+          "frame_before": 1486,
+          "from_s": 49.56903,
+          "to_s": 49.63571,
+          "gap_ms": 66.68
+        }
+      ],
+      "stop_notice_delay_ms": 85.229,
+      "stop_events": [
+        {
+          "timestamp_us": 1796286116652794,
+          "reason": "OperatorAPlusB",
+          "offset_ms": -0.492
+        }
+      ],
+      "last_training_timestamp_s": 84.966667
+    },
+    "3": {
+      "skew_bad_rows": [
+        {
+          "frame": 998,
+          "time_s": 33.266667,
+          "skew_ms": 10.886
+        },
+        {
+          "frame": 1001,
+          "time_s": 33.366667,
+          "skew_ms": 10.792
+        },
+        {
+          "frame": 1008,
+          "time_s": 33.6,
+          "skew_ms": 10.774
+        },
+        {
+          "frame": 1070,
+          "time_s": 35.666667,
+          "skew_ms": 10.678
+        },
+        {
+          "frame": 1163,
+          "time_s": 38.766667,
+          "skew_ms": 10.722
+        },
+        {
+          "frame": 1251,
+          "time_s": 41.7,
+          "skew_ms": 10.64
+        },
+        {
+          "frame": 1404,
+          "time_s": 46.8,
+          "skew_ms": 10.714
+        },
+        {
+          "frame": 1450,
+          "time_s": 48.333333,
+          "skew_ms": 10.679
+        },
+        {
+          "frame": 1503,
+          "time_s": 50.1,
+          "skew_ms": 10.71
+        }
+      ],
+      "video_gaps": [
+        {
+          "camera": "wrist_left__color-ffprobe",
+          "frame_before": 1934,
+          "from_s": 64.49247,
+          "to_s": 64.55915,
+          "gap_ms": 66.68
+        }
+      ],
+      "stop_notice_delay_ms": 0.043,
+      "stop_events": [],
+      "last_training_timestamp_s": 73.233333
+    },
+    "5": {
+      "skew_bad_rows": [
+        {
+          "frame": 43,
+          "time_s": 1.433333,
+          "skew_ms": 11.179
+        },
+        {
+          "frame": 69,
+          "time_s": 2.3,
+          "skew_ms": 11.138
+        },
+        {
+          "frame": 76,
+          "time_s": 2.533333,
+          "skew_ms": 11.226
+        },
+        {
+          "frame": 436,
+          "time_s": 14.533333,
+          "skew_ms": 11.175
+        }
+      ],
+      "video_gaps": [],
+      "stop_notice_delay_ms": 0.073,
+      "stop_events": [],
+      "last_training_timestamp_s": 66.2
+    },
+    "6": {
+      "skew_bad_rows": [
+        {
+          "frame": 124,
+          "time_s": 4.133333,
+          "skew_ms": 11.807
+        }
+      ],
+      "video_gaps": [],
+      "stop_notice_delay_ms": 0.053,
+      "stop_events": [],
+      "last_training_timestamp_s": 59.8
+    }
+  },
+  "dataset": {
+    "total_episodes": 6,
+    "actual_episode_ids": [
+      0,
+      1,
+      2,
+      3,
+      5,
+      6
+    ],
+    "split": {
+      "train": "0:6"
+    },
+    "total_frames": 9346,
+    "sum_actual_rows": 9346,
+    "rows": [
+      {
+        "episode": 0,
+        "rows": 26,
+        "index_first": 0,
+        "index_last": 25,
+        "stored_episode_ids": [
+          0
+        ]
+      },
+      {
+        "episode": 1,
+        "rows": 790,
+        "index_first": 26,
+        "index_last": 815,
+        "stored_episode_ids": [
+          1
+        ]
+      },
+      {
+        "episode": 2,
+        "rows": 2550,
+        "index_first": 816,
+        "index_last": 3365,
+        "stored_episode_ids": [
+          2
+        ]
+      },
+      {
+        "episode": 3,
+        "rows": 2198,
+        "index_first": 3366,
+        "index_last": 5563,
+        "stored_episode_ids": [
+          3
+        ]
+      },
+      {
+        "episode": 5,
+        "rows": 1987,
+        "index_first": 5564,
+        "index_last": 7550,
+        "stored_episode_ids": [
+          5
+        ]
+      },
+      {
+        "episode": 6,
+        "rows": 1795,
+        "index_first": 7551,
+        "index_last": 9345,
+        "stored_episode_ids": [
+          6
+        ]
+      }
+    ]
+  }
+}

@@ -1268,3 +1268,91 @@ textarea {
     flex-direction: column;
   }
 }
+
+/* Collection workbench: keep the operator's view on the camera feeds. */
+.collect-workspace {
+  max-width: 120rem;
+  margin: 0 auto;
+  padding: clamp(12px, 2vw, 32px);
+  gap: 14px;
+  font-family: Inter, system-ui, sans-serif;
+}
+.collect-heading, .collect-camera-heading, .collect-status__line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+}
+.collect-heading, .collect-camera-heading { justify-content: space-between; }
+.collect-heading h1, .collect-camera-heading h2 { margin: 0; letter-spacing: -.02em; }
+.collect-heading h1 { font-size: clamp(22px, 2.1vw, 32px); }
+.collect-camera-heading h2 { font-size: 18px; }
+.collect-connections, .view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.collect-connections { gap: 14px; color: #bbcbd0; font-size: 13px; }
+.collect-connections span::before {
+  content: ''; display: inline-block; margin-right: 6px; vertical-align: .08em;
+  width: 7px; height: 7px; border-radius: 50%; background: #d6ac64;
+}
+.collect-connections [data-connected=true]::before { background: #85d5ba; }
+.view-switch { padding: 3px; gap: 2px; border: 1px solid #31424c; border-radius: 9px; background: #101c24; }
+.view-switch button { font: inherit; font-size: 14px; min-height: 36px; padding: 5px 12px; border: 0;
+  border-radius: 6px; color: #c1ced2; background: transparent; cursor: pointer; }
+.view-switch button:hover { background: #20333b; }
+.view-switch button[aria-pressed=true] { color: #defff1; background: #295046; font-weight: 650; }
+.collect-workspace :focus-visible { outline: 2px solid #a2f4d7; outline-offset: 2px; }
+.collect-workspace .camera-tile .panel__header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.camera-dimensions { font-size: 12px; font-weight: 400; color: #abbdc4; font-variant-numeric: tabular-nums; }
+.collect-status, .collect-details {
+  padding: 12px 16px; background: #131e28; border: 1px solid #31434e; border-radius: 10px;
+}
+.collect-status { background: linear-gradient(110deg,#1a2933,#111c25 75%); border-left: 4px solid var(--status-color, #91a7bb); }
+.collect-status--recording { --status-color: #ff8484; }
+.collect-status--pending { --status-color: #f3ca72; }
+.collect-status__line strong { color: var(--status-color, var(--text)); font-size: 21px; }
+.collect-status__line > span, .collect-operation, .collect-details summary { font-size: 14px; }
+.collect-status__line b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.collect-status .teleop-status {
+  background: none; border: 0; padding: 0; margin: 6px 0; color: #c0d0d8;
+  font-size: 14px;
+}
+.collect-status [data-ready=true] summary { color: #91dec4; }
+.collect-workspace summary { cursor: pointer; width: fit-content; }
+.collect-operation { color: #a7bac7; }
+.collect-operation p { margin: 6px 0; }
+.collect-receipt { color: #e1ecef; overflow-wrap: anywhere; margin: 5px 0; }
+.collect-workspace .camera-layout { display: flex; flex-direction: column; min-height: 0; }
+.collect-workspace .camera-grid { min-height: 0; }
+.collect-workspace .camera-tile { border-radius: 10px; overflow: hidden; border-color: #30414e; }
+.collect-workspace .camera-tile .panel__header {
+  padding: 7px 12px; font-size: 14px; color: #d5e4e9; background: #182530; border-color: #293945;
+}
+.collect-workspace .camera-tile__media {
+  flex: 1; min-height: 0; max-height: 65vh; max-width: none; aspect-ratio: 16/10;
+}
+.collect-workspace .camera-tile__canvas, .collect-workspace .camera-tile__image {
+  width: 100%; height: 100%; object-fit: contain;
+}
+.collect-details__body { display: grid; gap: 12px; margin-top: 12px; }
+.collect-details summary span { color: var(--warning); }
+
+@media (min-width: 821px) {
+  .collect-workspace .camera-grid--featured {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    height: clamp(310px, 59vh, 800px);
+  }
+  .collect-workspace .camera-grid--featured > :first-child { grid-row: span 2; }
+  .collect-workspace .camera-grid--featured .camera-tile__media { aspect-ratio: auto; }
+}
+
+.collect-status__line { align-items: center; padding-bottom: 8px; border-bottom: 1px solid #31434e; }
+.collect-status__line strong { margin-inline-end: auto; }
+.collect-status__line strong::before { content: ''; display: inline-block; width: 10px; height: 10px;
+  background: var(--status-color, #91a7bb); border-radius: 50%; margin-inline-end: 10px; }
+.collect-status__line > span { color: #b9c9d2; }
+.collect-status__line b { margin-inline-start: 5px; color: #f2f6f7; }
+@media (max-width: 620px) {
+  .collect-status__line strong { width: 100%; }
+  .collect-camera-heading { align-items: center; }
+  .view-switch button { padding-inline: 8px; }
+}

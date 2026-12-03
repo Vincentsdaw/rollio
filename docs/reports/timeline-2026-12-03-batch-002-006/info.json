@@ -1,0 +1,215 @@
+{
+  "codebase_version": "v2.1",
+  "robot_type": null,
+  "total_episodes": 6,
+  "total_frames": 9346,
+  "total_videos": 18,
+  "total_chunks": 1,
+  "total_tasks": 1,
+  "chunks_size": 1000,
+  "fps": 30,
+  "splits": {
+    "train": "0:6"
+  },
+  "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+  "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+  "raw_path": "raw/chunk-{episode_chunk:03d}/episode_{episode_index:06d}",
+  "features": {
+    "action": {
+      "dtype": "float64",
+      "shape": [
+        14
+      ],
+      "names": [
+        "piper_left__arm.joint_position_sent.0",
+        "piper_left__arm.joint_position_sent.1",
+        "piper_left__arm.joint_position_sent.2",
+        "piper_left__arm.joint_position_sent.3",
+        "piper_left__arm.joint_position_sent.4",
+        "piper_left__arm.joint_position_sent.5",
+        "piper_left__gripper.parallel_position_sent.0",
+        "piper_right__arm.joint_position_sent.0",
+        "piper_right__arm.joint_position_sent.1",
+        "piper_right__arm.joint_position_sent.2",
+        "piper_right__arm.joint_position_sent.3",
+        "piper_right__arm.joint_position_sent.4",
+        "piper_right__arm.joint_position_sent.5",
+        "piper_right__gripper.parallel_position_sent.0"
+      ]
+    },
+    "done": {
+      "dtype": "bool",
+      "shape": [
+        1
+      ],
+      "names": null
+    },
+    "episode_index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ],
+      "names": null
+    },
+    "frame_index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ],
+      "names": null
+    },
+    "global_index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ],
+      "names": null
+    },
+    "index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ],
+      "names": null
+    },
+    "observation.images.third_person__color": {
+      "dtype": "video",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "names": null,
+      "video_info": {
+        "codec": "h264",
+        "container": "mp4",
+        "width": 640,
+        "height": 480,
+        "fps": 30
+      }
+    },
+    "observation.images.wrist_left__color": {
+      "dtype": "video",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "names": null,
+      "video_info": {
+        "codec": "h264",
+        "container": "mp4",
+        "width": 640,
+        "height": 480,
+        "fps": 30
+      }
+    },
+    "observation.images.wrist_right__color": {
+      "dtype": "video",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "names": null,
+      "video_info": {
+        "codec": "h264",
+        "container": "mp4",
+        "width": 640,
+        "height": 480,
+        "fps": 30
+      }
+    },
+    "observation.state.piper_left__arm.end_effector_pose": {
+      "dtype": "float64",
+      "shape": [
+        7
+      ],
+      "names": [
+        "x",
+        "y",
+        "z",
+        "qx",
+        "qy",
+        "qz",
+        "qw"
+      ]
+    },
+    "observation.state.piper_left__arm.joint_position": {
+      "dtype": "float64",
+      "shape": [
+        6
+      ],
+      "names": [
+        "joint_0",
+        "joint_1",
+        "joint_2",
+        "joint_3",
+        "joint_4",
+        "joint_5"
+      ]
+    },
+    "observation.state.piper_left__gripper.parallel_position": {
+      "dtype": "float64",
+      "shape": [
+        1
+      ],
+      "names": [
+        "parallel_0"
+      ]
+    },
+    "observation.state.piper_right__arm.end_effector_pose": {
+      "dtype": "float64",
+      "shape": [
+        7
+      ],
+      "names": [
+        "x",
+        "y",
+        "z",
+        "qx",
+        "qy",
+        "qz",
+        "qw"
+      ]
+    },
+    "observation.state.piper_right__arm.joint_position": {
+      "dtype": "float64",
+      "shape": [
+        6
+      ],
+      "names": [
+        "joint_0",
+        "joint_1",
+        "joint_2",
+        "joint_3",
+        "joint_4",
+        "joint_5"
+      ]
+    },
+    "observation.state.piper_right__gripper.parallel_position": {
+      "dtype": "float64",
+      "shape": [
+        1
+      ],
+      "names": [
+        "parallel_0"
+      ]
+    },
+    "task_index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ],
+      "names": null
+    },
+    "timestamp": {
+      "dtype": "float64",
+      "shape": [
+        1
+      ],
+      "names": null
+    }
+  },
+  "embedded_config_toml": "project_name = \"xrobot-piper-dual\"\nmode = \"teleop\"\n\n[episode]\nformat = \"lerobot-v2.1\"\nfps = 30\nchunk_size = 1000\n\n[[devices]]\nname = \"xrobot\"\ndriver = \"xrobot\"\nid = \"local\"\nbus_root = \"xrobot\"\nsdk_library = \"/home/www/Rollio/.sysroot/xrobot-pc-service/opt/apps/roboticsservice/SDK/x64/libPXREARobotSDK.so\"\nxr_basis = [0.0, 0.0, -1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0]\n\n[[devices.channels]]\nchannel_type = \"left_controller\"\nkind = \"robot\"\nenabled = true\nmode = \"free-drive\"\ndof = 6\npublish_states = [\"pose\", \"input\"]\nrecorded_states = []\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[devices.channels]]\nchannel_type = \"right_controller\"\nkind = \"robot\"\nenabled = true\nmode = \"free-drive\"\ndof = 6\npublish_states = [\"pose\", \"input\"]\nrecorded_states = []\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[devices]]\nname = \"piper_left\"\nexecutable = \"/home/www/Rollio/robots/piper/.venv/bin/rollio-device-piper\"\ndriver = \"piper\"\nid = \"can0\"\nbus_root = \"piper_left\"\ninterface = \"can0\"\n\n[[devices.channels]]\nchannel_type = \"arm\"\nkind = \"robot\"\nenabled = true\nmode = \"disabled\"\ndof = 6\npublish_states = [\"joint_position\", \"end_effector_pose\"]\ncontrol_frequency_hz = 200.0\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[devices.channels]]\nchannel_type = \"gripper\"\nkind = \"robot\"\nenabled = true\nmode = \"disabled\"\ndof = 1\npublish_states = [\"parallel_position\"]\ncontrol_frequency_hz = 200.0\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[devices.kinematics]\ntcp_pose = [0.0, 0.0, 0.133, 0.0, 0.0, 0.0, 1.0]\n\n[devices.motion]\nallow_enable = true\ncontroller = \"js\"\nenabled = true\ngripper_effort_nm = 1.0\ngripper_max_width_m = 0.1\nhome_on_exit = true\nhome_on_start = true\nlimits_report = \"/home/www/Rollio/robots/piper/device-info-left.json\"\nrecord_sent_actions = true\n\n[[devices]]\nname = \"piper_right\"\nexecutable = \"/home/www/Rollio/robots/piper/.venv/bin/rollio-device-piper\"\ndriver = \"piper\"\nid = \"can1\"\nbus_root = \"piper_right\"\ninterface = \"can1\"\n\n[[devices.channels]]\nchannel_type = \"arm\"\nkind = \"robot\"\nenabled = true\nmode = \"disabled\"\ndof = 6\npublish_states = [\"joint_position\", \"end_effector_pose\"]\ncontrol_frequency_hz = 200.0\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[devices.channels]]\nchannel_type = \"gripper\"\nkind = \"robot\"\nenabled = true\nmode = \"disabled\"\ndof = 1\npublish_states = [\"parallel_position\"]\ncontrol_frequency_hz = 200.0\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[devices.kinematics]\ntcp_pose = [0.0, 0.0, 0.133, 0.0, 0.0, 0.0, 1.0]\n\n[devices.motion]\nallow_enable = true\ncontroller = \"js\"\nenabled = true\ngripper_effort_nm = 1.0\ngripper_max_width_m = 0.1\nhome_on_exit = true\nhome_on_start = true\nlimits_report = \"/home/www/Rollio/robots/piper/device-info-right.json\"\nrecord_sent_actions = true\n\n[[devices]]\nname = \"wrist_left\"\nexecutable = \"/home/www/Rollio/cameras/build-amd64-debug/realsense/rollio-device-realsense\"\ndriver = \"realsense\"\nid = \"260322270634\"\nbus_root = \"wrist_left\"\n\n[[devices.channels]]\nchannel_type = \"color\"\nkind = \"camera\"\nenabled = true\npublish_states = []\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.profile]\nwidth = 640\nheight = 480\nfps = 30\npixel_format = \"yuyv\"\n\n[devices.channels.record]\nbackend = \"cpu\"\n\n[devices.channels.preview_config]\nbackend = \"cpu\"\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[devices]]\nname = \"wrist_right\"\nexecutable = \"/home/www/Rollio/cameras/build-amd64-debug/realsense/rollio-device-realsense\"\ndriver = \"realsense\"\nid = \"218622279437\"\nbus_root = \"wrist_right\"\n\n[[devices.channels]]\nchannel_type = \"color\"\nkind = \"camera\"\nenabled = true\npublish_states = []\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.profile]\nwidth = 640\nheight = 480\nfps = 30\npixel_format = \"yuyv\"\n\n[devices.channels.record]\nbackend = \"cpu\"\n\n[devices.channels.preview_config]\nbackend = \"cpu\"\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[devices]]\nname = \"third_person\"\nexecutable = \"/home/www/Rollio/target/debug/rollio-device-v4l2\"\ndriver = \"v4l2\"\nid = \"/dev/v4l/by-id/usb-RXSX_Technology_Co.__Ltd._LRCP_imx586_RXSX-video-index0\"\nbus_root = \"third_person\"\n\n[[devices.channels]]\nchannel_type = \"color\"\nkind = \"camera\"\nenabled = true\npublish_states = []\npreview_enabled = true\nrecord_enabled = true\n\n[devices.channels.profile]\nwidth = 640\nheight = 480\nfps = 30\npixel_format = \"yuyv\"\n\n[devices.channels.record]\nbackend = \"cpu\"\n\n[devices.channels.preview_config]\nbackend = \"cpu\"\n\n[devices.channels.command_defaults]\njoint_mit_kp = []\njoint_mit_kd = []\nparallel_mit_kp = []\nparallel_mit_kd = []\nparallel_control_mode = \"pvt\"\nparallel_pvt_velocity = []\nparallel_pvt_current_threshold = []\n\n[[pairings]]\nleader_device = \"xrobot\"\nleader_channel_type = \"left_controller\"\nfollower_device = \"piper_left\"\nfollower_channel_type = \"arm\"\nmapping = \"cartesian\"\nleader_state = \"pose\"\nfollower_command = \"end_pose\"\nrecord_ik_joint_action = false\nleader_input = \"grip\"\ncontrol_group = \"both_arms\"\ngrip_threshold = 0.7\nruckig_smoothing_enabled = false\njoint_index_map = []\njoint_scales = []\ncartesian_relative = true\ncartesian_orientation_frame = \"base\"\nrelative_hold_timeout_ms = 30\nrelative_fault_timeout_ms = 100\n\n[[pairings.record_actions]]\nsource = \"command\"\nkind = \"end_pose\"\nname = \"end_pose\"\ntraining = false\nretain_previous_sample = false\n\n[[pairings.record_actions]]\nsource = \"action\"\nkind = \"joint_position\"\nname = \"joint_position_sent\"\ntraining = true\nretain_previous_sample = true\nmax_age_ms = 100\n\n[[pairings]]\nleader_device = \"xrobot\"\nleader_channel_type = \"left_controller\"\nfollower_device = \"piper_left\"\nfollower_channel_type = \"gripper\"\nmapping = \"parallel\"\nleader_state = \"pose\"\nfollower_command = \"parallel_position\"\nrecord_ik_joint_action = false\nleader_input = \"trigger\"\ncontrol_group = \"both_arms\"\ntrigger_max_width_m = 0.1\nruckig_smoothing_enabled = false\njoint_index_map = []\njoint_scales = [1.0]\ncartesian_relative = false\nrelative_hold_timeout_ms = 30\nrelative_fault_timeout_ms = 100\n\n[[pairings.record_actions]]\nsource = \"action\"\nkind = \"parallel_position\"\nname = \"parallel_position_sent\"\ntraining = true\nretain_previous_sample = true\nmax_age_ms = 100\n\n[[pairings]]\nleader_device = \"xrobot\"\nleader_channel_type = \"right_controller\"\nfollower_device = \"piper_right\"\nfollower_channel_type = \"arm\"\nmapping = \"cartesian\"\nleader_state = \"pose\"\nfollower_command = \"end_pose\"\nrecord_ik_joint_action = false\nleader_input = \"grip\"\ncontrol_group = \"both_arms\"\ngrip_threshold = 0.7\nruckig_smoothing_enabled = false\njoint_index_map = []\njoint_scales = []\ncartesian_relative = true\ncartesian_orientation_frame = \"base\"\nrelative_hold_timeout_ms = 30\nrelative_fault_timeout_ms = 100\n\n[[pairings.record_actions]]\nsource = \"command\"\nkind = \"end_pose\"\nname = \"end_pose\"\ntraining = false\nretain_previous_sample = false\n\n[[pairings.record_actions]]\nsource = \"action\"\nkind = \"joint_position\"\nname = \"joint_position_sent\"\ntraining = true\nretain_previous_sample = true\nmax_age_ms = 100\n\n[[pairings]]\nleader_device = \"xrobot\"\nleader_channel_type = \"right_controller\"\nfollower_device = \"piper_right\"\nfollower_channel_type = \"gripper\"\nmapping = \"parallel\"\nleader_state = \"pose\"\nfollower_command = \"parallel_position\"\nrecord_ik_joint_action = false\nleader_input = \"trigger\"\ncontrol_group = \"both_arms\"\ntrigger_max_width_m = 0.1\nruckig_smoothing_enabled = false\njoint_index_map = []\njoint_scales = [1.0]\ncartesian_relative = false\nrelative_hold_timeout_ms = 30\nrelative_fault_timeout_ms = 100\n\n[[pairings.record_actions]]\nsource = \"action\"\nkind = \"parallel_position\"\nname = \"parallel_position_sent\"\ntraining = true\nretain_previous_sample = true\nmax_age_ms = 100\n\n[[control_groups]]\ntoggle_disabled_following = true\nid = \"both_arms\"\nbutton_chord_ms = 150.0\ninput_timeout_ms = 100\nmode_ack_timeout_ms = 15000\nroute_health_timeout_ms = 500\n\n[control_groups.mode_controller]\ndevice = \"xrobot\"\nchannel_type = \"right_controller\"\n\n[control_groups.episode_controller]\ndevice = \"xrobot\"\nchannel_type = \"left_controller\"\n\n[[control_groups.members]]\ndevice = \"piper_left\"\nchannel_type = \"arm\"\ndisabled_settle_ms = 3000\npark_on_operator_disable = true\n\n[[control_groups.members]]\ndevice = \"piper_left\"\nchannel_type = \"gripper\"\ndisabled_settle_ms = 3000\npark_on_operator_disable = false\n\n[[control_groups.members]]\ndevice = \"piper_right\"\nchannel_type = \"arm\"\ndisabled_settle_ms = 3000\npark_on_operator_disable = true\n\n[[control_groups.members]]\ndevice = \"piper_right\"\nchannel_type = \"gripper\"\ndisabled_settle_ms = 3000\npark_on_operator_disable = false\n\n[assembler]\nmissing_eos_timeout_ms = 30000\nstaging_dir = \"/dev/shm/rollio-xrobot-piper-dual\"\nstaging_slots = 4\n\n[storage]\nbackend = \"local\"\noutput_path = \"./output/xrobot-piper-dual-v21\"\nqueue_size = 32\nspill_dir = \"/var/lib/rollio/upload-spool\"\n\n[monitor]\nmetrics_frequency_hz = 1.0\n\n[monitor.thresholds]\n\n[controller]\nshutdown_timeout_ms = 30000\nchild_poll_interval_ms = 100\n\n[visualizer]\nport = 19090\n\n[ui]\napp_mode = \"collect\"\nhttp_host = \"0.0.0.0\"\nhttp_port = 3000\ntrigger_key = \"s\"\nabort_key = \"x\"\n\n[runtime]\nadvanced_pipeline_logs = false\n\n[cora_bridge]\npublish-episode-state = false\n"
+}

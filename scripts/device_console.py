@@ -49,6 +49,11 @@ def run(args, timeout=20):
         raise ValueError(f"未找到程序：{args[0]}，请检查运行环境。") from exc
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()[-4000:]
+        if Path(str(args[0])).name == "pkexec" and any(
+                reason in detail.lower() for reason in ("must be setuid root", "no new privileges", "no_new_privs")):
+            raise ValueError("当前接入台的启动环境不允许系统提权，CAN 尚未启用。"
+                             "请从系统桌面会话启动接入台后重试，或在系统终端运行 CAN 启用助手；"
+                             "这不是机械臂连接故障。原始错误：" + detail)
         raise ValueError(f"{Path(str(args[0])).name} 执行失败：{detail or result.returncode}")
     return result.stdout.strip()
 
@@ -304,7 +309,21 @@ class Console:
             code = process.wait(timeout=0.8)
         except subprocess.TimeoutExpired:
             return
-        raise ValueError(f"服务启动后退出（退出码 {code}），请展开运行日志。")
+        detail = self.process_failure(key, log_path)
+        raise ValueError(f"{PROCESS_LABELS[key]}启动后退出（退出码 {code}）。{detail}")
+
+    @staticmethod
+    def process_failure(key, path):
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 6000))
+            tail = stream.read().decode("utf-8", errors="replace")
+        if "Device or resource busy" in tail:
+            return "相机被占用，请关闭其他预览或相机识别窗口后重试。详情：" + tail.strip()[-1500:]
+        if key == "collect" and "was recorded with a different project config" in tail:
+            return "已有数据集的配置与本次采集不同。请使用新的输出目录，或恢复该数据集对应的采集配置。"
+        if key == "preview" and tail.strip():
+            return tail.strip()[-1500:]
+        return "请展开运行日志查看原因。"
 
     def connect_vr(self, payload):
         self.assert_idle(allow_preview=True)
@@ -367,8 +386,21 @@ class Console:
             raise ValueError("；".join(problems))
         self.log("接入检查通过。相机取流、手柄实时数据和实际运动仍需在采集界面确认。")
 
+    def assert_cameras_available(self):
+        """Never take cameras from an unowned preview or leftover driver."""
+        names = {"rollio-camera-preview", "rollio-device-realsense", "rollio-device-v4l2", "realsense-viewer"}
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                args = path.read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if args and Path(os.fsdecode(args[0])).name in names:
+                raise ValueError(f"相机可能被已有进程占用（{Path(os.fsdecode(args[0])).name}，PID {path.parent.name}）。"
+                                 "请先在原窗口停止预览或关闭相机识别窗口，再重试；不会自动终止其他进程。")
+
     def start_preview(self):
         self.assert_idle()
+        self.assert_cameras_available()
         if self.viewer and self.viewer.poll() is None:
             raise ValueError("请先关闭 RealSense Viewer，释放相机。")
         self.scan()
@@ -405,6 +437,7 @@ class Console:
         if preview and preview.poll() is None:
             self.log("正在释放独立相机预览；正式采集将复用采集程序的预览流。")
             self.stop("preview")
+        self.assert_cameras_available()
         self.preflight()
         self.launch("collect", [ROOT / "target/debug/rollio", "collect", "--config", self.config])
 
@@ -452,6 +485,7 @@ class Console:
 
     def open_viewer(self):
         self.assert_idle()
+        self.assert_cameras_available()
         if self.viewer and self.viewer.poll() is None:
             raise ValueError("RealSense Viewer 已打开，请切换到该窗口。")
         executable = shutil.which("realsense-viewer")
@@ -463,6 +497,40 @@ class Console:
         self.viewer = subprocess.Popen([executable], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.log("已打开 RealSense Viewer。根据画面识别左右腕相机；完成后关闭窗口再采集。")
 
+    @staticmethod
+    def episode_guide(config):
+        groups = config.get("control_groups", [])
+        if len(groups) != 1:
+            return None
+        group = groups[0]
+        episode = group.get("episode_controller", {})
+        mode = group.get("mode_controller", {})
+        buttons = {"left_controller": ("左 X", "左 Y"), "right_controller": ("右 A", "右 B")}
+        if episode.get("device") != "xrobot" or episode.get("channel_type") not in buttons:
+            return None
+        trigger, abort = buttons[episode["channel_type"]]
+        mode_button = buttons.get(mode.get("channel_type"), (None,))[0] if mode.get("device") == "xrobot" else None
+        return {"trigger": trigger, "abort": abort, "mode": mode_button,
+                "hold_ms": group.get("button_chord_ms", 150)}
+
+    def report_current(self, role, devices, config_hash):
+        checked = self.verified.get(role)
+        if not checked or time.time() - checked["time"] >= 900:
+            return False
+        device = devices[role]
+        row = next((r for r in self.inventory["can"] if r["id"] == device["interface"]), None)
+        if not row or not self.can_ready(row) or checked.get("fingerprint") != self.fingerprint(row):
+            return False
+        if checked.get("config_hash") != config_hash:
+            return False
+        path = Path(device["motion"]["limits_report"])
+        if not path.is_absolute():
+            path = ROOT / path
+        try:
+            return checked.get("report_hash") == revision(path.read_text())
+        except OSError:
+            return False
+
     def snapshot(self):
         text, config = read_config(self.config)
         devices = {d["name"]: d for d in config["devices"]}
@@ -473,12 +541,21 @@ class Console:
             with path.open("rb") as stream:
                 stream.seek(max(0, path.stat().st_size - 12000))
                 tail = stream.read().decode("utf-8", errors="replace")
-            processes[key] = {"running": process.poll() is None, "exit_code": process.poll(), "log": str(path), "tail": tail}
+            code = process.poll()
+            processes[key] = {"running": code is None, "exit_code": code, "log": str(path), "tail": tail,
+                              "error": self.process_failure(key, path) if code not in (None, 0) else None}
         with self.lock:
             return {"product": "rollio-device-console", "config": str(self.config), "revision": revision(text),
                     "bindings": {role: devices[role]["id"] for role in ROLES},
+                    "episode_guide": self.episode_guide(config),
+                    "control_routes": [{"controller": pair["leader_channel_type"],
+                                        "device": pair["follower_device"],
+                                        "interface": devices[pair["follower_device"]].get("interface", "")}
+                                       for pair in config.get("pairings", [])
+                                       if pair.get("leader_device") == "xrobot" and pair.get("follower_channel_type") == "arm"
+                                       and pair.get("follower_device") in devices],
                     "inventory": self.inventory, "job": self.job, "logs": list(self.logs),
-                    "verified": {role: time.time() - value["time"] < 900 for role, value in self.verified.items()},
+                    "verified": {role: self.report_current(role, devices, revision(text)) for role in ROLES[:2]},
                     "processes": processes, "vr_port": self.port_open(63901),
                     "vr_serial": self.vr_serial, "preview_port": self.preview_port, "output": config.get("storage", {}).get("output_path", ""),
                     "collect_url": f"http://127.0.0.1:{config.get('ui', {}).get('http_port', 3000)}"}

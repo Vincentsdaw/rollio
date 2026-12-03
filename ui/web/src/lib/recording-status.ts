@@ -1,0 +1,20 @@
+import type { EpisodeLifecycleMessage, EpisodeStatusMessage } from "./protocol";
+
+export function recordingSummary(connected: boolean, status: EpisodeStatusMessage | null, lifecycle: EpisodeLifecycleMessage | null) {
+  const episode = connected ? status : null;
+  const event = connected ? lifecycle : null;
+  const title = !episode ? "等待录制状态" : ({idle: "待机 · 尚未开始录制", recording: "正在录制", pending: "待确认保存"}[episode.state]);
+  const hint = !episode ? "未收到实时状态，无法确认是否正在录制。请检查采集服务和状态连接，不要连续按键猜测。"
+    : episode.state === "recording" ? "正在采样。再次按录制键结束录制；按丢弃键放弃本条。松开 Grip 不会停止录制。"
+    : episode.state === "pending" ? "采样已停止，尚未确认保存。按录制键确认保留，或按丢弃键放弃本条。"
+    : "当前未录制。健康跟随时按录制键开始；按键后必须看到“正在录制”。若仍待机，请检查跟随状态和采集日志。";
+  const receipt = !connected ? "状态连接已断开，无法确认是否已保存"
+    : event?.type === "episode_kept" ? `第 ${event.episode_index} 集：已请求保存，等待存储完成`
+    : event?.type === "episode_ready" ? `第 ${event.episode_index} 集：数据已整理，等待存储完成`
+    : event?.type === "episode_discarded" ? `第 ${event.episode_index} 集：已丢弃`
+    : event?.type === "episode_stored" ? `最近保存：第 ${event.episode_index} 集 · ${event.output_path}`
+    : "尚未收到本次连接的保存或丢弃回执";
+  return {state: episode?.state ?? "unknown", title, hint, receipt,
+    elapsed: episode ? `${(episode.elapsed_ms / 1000).toFixed(1)} s` : "—"};
+}
+
