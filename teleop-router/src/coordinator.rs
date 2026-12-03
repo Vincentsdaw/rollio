@@ -11,13 +11,13 @@ use rollio_bus::{
     CONTROL_EVENTS_MAX_NODES, CONTROL_EVENTS_MAX_PUBLISHERS, CONTROL_EVENTS_MAX_SUBSCRIBERS,
     CONTROL_EVENTS_SERVICE, EPISODE_COMMAND_MAX_NODES, EPISODE_COMMAND_MAX_PUBLISHERS,
     EPISODE_COMMAND_MAX_SUBSCRIBERS, EPISODE_COMMAND_SERVICE, STATE_BUFFER, STATE_MAX_NODES,
-    STATE_MAX_PUBLISHERS, STATE_MAX_SUBSCRIBERS,
+    STATE_MAX_PUBLISHERS, STATE_MAX_SUBSCRIBERS, TELEOP_STATUS_SERVICE,
 };
 use rollio_types::config::{ControllerInputKind, TeleopControlGroupRuntimeConfigV2};
 use rollio_types::messages::{
     ControlEvent, DeviceChannelMode, EpisodeCommand, ParallelVector2, TeleopAction, TeleopGate,
-    TeleopRouteHealth, TeleopRouteState, XrConnectionState, XrControllerInput, XR_BUTTON_PRIMARY,
-    XR_BUTTON_SECONDARY,
+    TeleopRouteHealth, TeleopRouteState, TeleopStatusMessage, XrConnectionState, XrControllerInput,
+    XR_BUTTON_PRIMARY, XR_BUTTON_SECONDARY,
 };
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -208,6 +208,7 @@ pub struct CoordinatorState {
     permit: bool,
     member_modes: BTreeMap<String, DeviceChannelMode>,
     reported_members: BTreeMap<String, bool>,
+    member_seen_at: BTreeMap<String, Instant>,
     pending_a_since: Option<Instant>,
     a_held: bool,
     pending_episode: Option<(EpisodeButton, Instant)>,
@@ -253,6 +254,7 @@ impl CoordinatorState {
             permit: false,
             member_modes,
             reported_members,
+            member_seen_at: BTreeMap::new(),
             pending_a_since: None,
             a_held: false,
             pending_episode: None,
@@ -266,6 +268,56 @@ impl CoordinatorState {
             arm_adapters,
             last_permit: None,
         }
+    }
+
+    /// Observability only: uses the same state/health checks as the control gate.
+    fn status_json(&self, group_id: &str, now: Instant) -> serde_json::Value {
+        let (phase, target) = match self.mode {
+            GroupMode::AwaitingInitialReadiness => ("initializing", None),
+            GroupMode::Stable(mode) => ("stable", Some(mode.as_str())),
+            GroupMode::WaitingForModeAcks(mode) => ("switching", Some(mode.as_str())),
+            GroupMode::WaitingForDisabledAcks => ("switching", Some("disabled")),
+        };
+        let members: Vec<_> = self
+            .config
+            .member_ids
+            .iter()
+            .map(|id| {
+                let mode = self
+                    .member_seen_at
+                    .get(id)
+                    .is_some_and(|seen| now.duration_since(*seen) < Duration::from_millis(2500))
+                    .then(|| self.member_modes.get(id).map(|m| m.as_str()))
+                    .flatten();
+                serde_json::json!({"id": id, "mode": mode})
+            })
+            .collect();
+        let mut blockers = Vec::new();
+        if !self.all_members_reported() {
+            blockers.push("awaiting_member_reports");
+        }
+        if members.iter().any(|member| member["mode"].is_null()) {
+            blockers.push("member_feedback_missing");
+        }
+        if phase == "switching" {
+            blockers.push("mode_switch_in_progress");
+        }
+        if self.mode != GroupMode::Stable(DeviceChannelMode::CommandFollowing) {
+            blockers.push("not_command_following");
+        }
+        if !self.ready_inputs_and_routes(now) {
+            blockers.push("controller_or_route_unhealthy");
+        }
+        if self.mode == GroupMode::Stable(DeviceChannelMode::Disabled)
+            && !self.can_accept_mode_toggle(now)
+        {
+            blockers.push("disabled_settling");
+        }
+        serde_json::json!({"type": "teleop_status", "group_id": group_id,
+            "timestamp_us": now_us(), "phase": phase, "target_mode": target,
+            "members": members, "following_permitted": self.permit && self.compute_permit(now),
+            "can_toggle": self.can_accept_mode_toggle(now) && self.ready_inputs_and_routes(now),
+            "toggle_disabled_following": self.config.toggle_disabled_following, "blockers": blockers})
     }
 
     pub fn permit(&self) -> bool {
@@ -460,6 +512,7 @@ impl CoordinatorState {
         if self.member_modes.contains_key(member_id) {
             self.member_modes.insert(member_id.to_owned(), mode);
             self.reported_members.insert(member_id.to_owned(), true);
+            self.member_seen_at.insert(member_id.to_owned(), now);
         }
         let mut effects = Vec::new();
         match self.mode {
@@ -960,6 +1013,22 @@ pub fn run_coordinator(
     let permit_publisher = open_gate_publisher(&node, &config.permit_topic)?;
     let episode_publisher = open_episode_publisher(&node)?;
     let control_subscriber = open_control_subscriber(&node)?;
+    // Monitoring is best effort and must not become a dependency of motion control.
+    let status_publisher = (|| -> Result<_, Box<dyn std::error::Error>> {
+        let name: ServiceName = TELEOP_STATUS_SERVICE.try_into()?;
+        Ok(node
+            .service_builder(&name)
+            .publish_subscribe::<TeleopStatusMessage>()
+            .subscriber_max_buffer_size(STATE_BUFFER)
+            .max_publishers(STATE_MAX_PUBLISHERS)
+            .max_subscribers(STATE_MAX_SUBSCRIBERS)
+            .max_nodes(STATE_MAX_NODES)
+            .open_or_create()?
+            .publisher_builder()
+            .backpressure_strategy(BackpressureStrategy::DiscardData)
+            .create()?)
+    })()
+    .ok();
     let members = config
         .members
         .iter()
@@ -1040,6 +1109,7 @@ pub fn run_coordinator(
     let mut permit_sequence = 0u64;
     let mut permit_state = false;
     let mut last_permit_publish = start - Duration::from_millis(50);
+    let mut last_status_publish = start - Duration::from_millis(200);
 
     loop {
         if drain_shutdown(&control_subscriber)? {
@@ -1130,6 +1200,16 @@ pub fn run_coordinator(
                 reserved: [0; 4],
             })?;
             last_permit_publish = now;
+        }
+        if now.duration_since(last_status_publish) >= Duration::from_millis(200) {
+            if let Some(publisher) = &status_publisher {
+                if let Ok(message) = TeleopStatusMessage::try_new(
+                    &state.status_json(&config.group_id, now).to_string(),
+                ) {
+                    let _ = publisher.send_copy(message);
+                }
+            }
+            last_status_publish = now;
         }
         match node.wait(Duration::from_millis(5)) {
             Ok(()) => {}
@@ -1368,6 +1448,34 @@ mod tests {
     }
 
     #[test]
+    fn status_snapshot_never_invents_reports_or_refreshes_device_feedback() {
+        let start = Instant::now();
+        let mut state = fixture(start);
+        let initial = state.status_json("dual", start);
+        assert_eq!(initial["phase"], "initializing");
+        assert_eq!(initial["members"][0]["mode"], serde_json::Value::Null);
+        assert_eq!(initial["following_permitted"], false);
+        state.observe_member_mode("nero/arm", DeviceChannelMode::Disabled, start);
+        assert_eq!(
+            state.status_json("dual", start)["members"][0]["mode"],
+            "disabled"
+        );
+        let later = start + Duration::from_secs(3);
+        assert_eq!(
+            state.status_json("dual", later)["members"][0]["mode"],
+            serde_json::Value::Null
+        );
+        // Observation must not mutate the control state.
+        assert_eq!(state.member_modes["nero/arm"], DeviceChannelMode::Disabled);
+        let payload = TeleopStatusMessage::try_new(&initial.to_string()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(payload.as_str()).unwrap(),
+            initial
+        );
+        assert!(TeleopStatusMessage::try_new(&"x".repeat(4097)).is_err());
+    }
+
+    #[test]
     fn every_following_exit_stops_episode_before_member_mode_change() {
         for reason in [
             DisableReason::ExplicitRequest,
@@ -1535,9 +1643,19 @@ mod tests {
         state.observe_member_mode("nero/arm", DeviceChannelMode::CommandFollowing, now);
         state.tick(now);
         assert!(!state.permit());
+        let switching = state.status_json("test", now);
+        assert_eq!(switching["phase"], "switching");
+        assert_eq!(switching["target_mode"], "command-following");
+        assert_eq!(switching["following_permitted"], false);
+        assert_eq!(switching["members"][0]["mode"], "command-following");
+        assert_eq!(switching["members"][1]["mode"], "disabled");
         state.observe_member_mode("nero/gripper", DeviceChannelMode::CommandFollowing, now);
         state.tick(now);
         assert!(state.permit());
+        let following = state.status_json("test", now);
+        assert_eq!(following["phase"], "stable");
+        assert_eq!(following["following_permitted"], true);
+        assert_eq!(following["toggle_disabled_following"], true);
         assert!(!button(&mut state, 40, XR_BUTTON_PRIMARY)
             .iter()
             .any(CoordinatorEffect::is_member_mode_command));

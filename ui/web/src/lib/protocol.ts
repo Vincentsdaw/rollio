@@ -74,6 +74,19 @@ export interface EncodedPacketMessage {
 
 export type BinaryWsMessage = CameraFrameMessage | EncodedPacketMessage;
 
+export interface TeleopStatusMessage {
+  type: "teleop_status";
+  group_id: string;
+  timestamp_us: number;
+  phase: "initializing" | "stable" | "switching";
+  target_mode: string | null;
+  members: {id: string; mode: string | null}[];
+  following_permitted: boolean;
+  can_toggle: boolean;
+  toggle_disabled_following: boolean;
+  blockers: string[];
+}
+
 /**
  * Single-state-kind sample emitted by the visualizer. The UI aggregates
  * messages with the same `name` into one channel block keyed on
@@ -196,6 +209,13 @@ export interface EpisodeStoredMessage {
   episode_index: number;
   output_path: string;
 }
+
+export interface EpisodeOutcomeMessage {
+  type: "episode_kept" | "episode_discarded";
+  episode_index: number;
+}
+
+export type EpisodeLifecycleMessage = EpisodeReadyMessage | EpisodeStoredMessage | EpisodeOutcomeMessage;
 
 export type JsonScalar = string | number | boolean | null;
 export type EpisodeExtraParams = Record<string, JsonScalar>;
@@ -436,11 +456,13 @@ export interface SetupStateMessage {
 }
 
 export type JsonWsMessage =
+  | TeleopStatusMessage
   | RobotStateMessage
   | StreamInfoMessage
   | EpisodeStatusMessage
   | EpisodeReadyMessage
   | EpisodeStoredMessage
+  | EpisodeOutcomeMessage
   | SensorStateMessage
   | EpisodeExtraParamsStateMessage
   | EpisodeExtraParamsErrorMessage
@@ -608,6 +630,19 @@ export function parseBinaryMessage(data: ArrayBuffer): BinaryWsMessage | null {
 export function parseJsonMessage(text: string): JsonWsMessage | null {
   try {
     const obj = JSON.parse(text);
+    if (obj && obj.type === "teleop_status") {
+      const modes = [null, "disabled", "enabled", "free-drive", "command-following", "identifying", "park"];
+      return typeof obj.group_id === "string" && obj.group_id.length > 0
+        && Number.isSafeInteger(obj.timestamp_us) && obj.timestamp_us > 0
+        && ["initializing", "stable", "switching"].includes(obj.phase)
+        && modes.includes(obj.target_mode)
+        && typeof obj.following_permitted === "boolean" && typeof obj.can_toggle === "boolean"
+        && typeof obj.toggle_disabled_following === "boolean"
+        && Array.isArray(obj.blockers) && obj.blockers.every((item: unknown) => typeof item === "string")
+        && Array.isArray(obj.members) && obj.members.length > 0
+        && obj.members.every((member: {id?: unknown; mode?: unknown} | null) => member && typeof member.id === "string" && (member.mode === null || typeof member.mode === "string" && modes.includes(member.mode)))
+        ? obj as TeleopStatusMessage : null;
+    }
     if (obj && obj.type === "robot_state") {
       return obj as RobotStateMessage;
     }
@@ -622,6 +657,10 @@ export function parseJsonMessage(text: string): JsonWsMessage | null {
     }
     if (obj && obj.type === "episode_stored") {
       return obj as EpisodeStoredMessage;
+    }
+    if (obj && (obj.type === "episode_kept" || obj.type === "episode_discarded")) {
+      return Number.isSafeInteger(obj.episode_index) && obj.episode_index >= 0
+        ? obj as EpisodeOutcomeMessage : null;
     }
     if (obj && obj.type === "episode_extra_params_state") {
       return obj as EpisodeExtraParamsStateMessage;

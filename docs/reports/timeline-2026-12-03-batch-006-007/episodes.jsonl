@@ -1,0 +1,8 @@
+{"episode_index": 0, "controller_start_us": 1796283371839971, "controller_stop_us": 1796283372713079, "length": 26, "tasks": ["collect"], "recording_episode_index": 0}
+{"episode_index": 1, "controller_start_us": 1796283739644751, "controller_stop_us": 1796283765974735, "length": 790, "tasks": ["collect"], "recording_episode_index": 1}
+{"episode_index": 2, "controller_start_us": 1796286031661282, "controller_stop_us": 1796286116653286, "length": 2550, "tasks": ["collect"], "recording_episode_index": 2}
+{"episode_index": 3, "controller_start_us": 1796286222781338, "controller_stop_us": 1796286296033488, "length": 2198, "tasks": ["collect"], "recording_episode_index": 3}
+{"episode_index": 4, "controller_start_us": 1796286322701859, "controller_stop_us": 1796286388937403, "length": 1987, "tasks": ["collect"], "recording_episode_index": 5}
+{"episode_index": 5, "controller_start_us": 1796286410184489, "controller_stop_us": 1796286470010051, "length": 1795, "tasks": ["collect"], "recording_episode_index": 6}
+{"controller_start_us":1796294504320308,"controller_stop_us":1796294549012342,"episode_index":6,"length":1341,"recording_episode_index":7,"tasks":["collect"]}
+{"controller_start_us":1796294667090780,"controller_stop_us":1796294736530058,"episode_index":7,"length":2083,"recording_episode_index":8,"tasks":["collect"]}

@@ -57,9 +57,13 @@ test('save completion updates revision, including an immediately completed job',
   const state = fixture(); readyInventory(state);
   const {dom,$,calls} = await mount(state);
   $('piper_left').value = 'can1'; $('piper_right').value = 'can0';
+  $('piper_left').dispatchEvent(new dom.window.Event('change'));
+  assert.equal($('save').hidden,false);
   await dom.window.eval('perform("save")');
-  await dom.window.eval('perform("save")');
+  await dom.window.eval('perform("scan")');
   assert.equal(JSON.parse(calls.filter(call => call.url === '/api/action')[1].options.body).revision,'version-2');
+  assert.equal($('save').hidden,true);
+  assert.equal($('save').disabled,true);
   assert.equal(dom.window.eval('dirty()'),false);
   assert.match($('save-note').textContent,/已保存/);
   assert.equal(calls.find(call => call.url === '/api/action').options.headers['X-Console-Token'],'local-test-token');
@@ -97,15 +101,21 @@ test('running collection shows graceful stop and locks bindings', async () => {
   assert.equal(dom.window.document.querySelector('[data-action="inspect"]').disabled,true);
   dom.window.close();
 });
-test('external config edits block actions until user reloads', async () => {
+test('external config edits preserve drafts and allow explicit reload', async () => {
   const state=fixture(); readyInventory(state);
   const {dom,$}=await mount(state);
   $('arms-confirm').checked=true;
+  $('piper_left').value='can1';
   state.revision='external-change'; state.bindings.piper_left='can2';
   await dom.window.eval('poll()');
-  assert.match($('offline').textContent,/其他程序修改/);
+  assert.match($('config-conflict').textContent,/其他程序修改/);
   assert.equal(dom.window.document.querySelector('[data-action="inspect"]').disabled,true);
   assert.equal($('save').disabled,true);
+  assert.equal($('piper_left').value,'can1');
+  $('reload-config').click();
+  assert.equal($('piper_left').value,'can2');
+  assert.equal($('config-conflict').hidden,true);
+  assert.equal($('arms-confirm').checked,false);
   dom.window.close();
 });
 test('camera monitor follows standalone and collect lifecycles without reloading every poll', async () => {
@@ -114,19 +124,170 @@ test('camera monitor follows standalone and collect lifecycles without reloading
   assert.equal($('preview-frame').hasAttribute('src'),false);
   state.processes.preview={running:true,exit_code:null,log:'/tmp/preview',tail:''};
   await dom.window.eval('poll()');
-  assert.equal($('preview-frame').getAttribute('src'),'/monitor?source=standalone');
+  assert.equal($('preview-frame').getAttribute('src'),'/monitor?source=standalone&session=%2Ftmp%2Fpreview');
   const set= $('preview-frame').setAttribute.bind($('preview-frame'));
   let changes=0;
   $('preview-frame').setAttribute=(...args)=>{changes++;set(...args);};
   await dom.window.eval('poll()');
   assert.equal(changes,0);
+  state.processes.preview.log='/tmp/restarted-preview';
+  await dom.window.eval('poll()');
+  assert.equal(changes,1);
+  assert.equal($('preview-frame').getAttribute('src'),'/monitor?source=standalone&session=%2Ftmp%2Frestarted-preview');
   state.processes.preview.running=false;
   state.processes.collect={running:true,exit_code:null,log:'/tmp/collect',tail:''};
   await dom.window.eval('poll()');
-  assert.equal($('preview-frame').getAttribute('src'),'/monitor?source=collect');
+  assert.equal($('preview-frame').getAttribute('src'),'/monitor?source=collect&session=%2Ftmp%2Fcollect');
   state.processes.collect.running=false;
   await dom.window.eval('poll()');
   assert.equal($('preview-frame').hidden,true);
   assert.equal($('preview-frame').hasAttribute('src'),false);
+  dom.window.close();
+});
+
+test('preview failure remains visible after another job replaces the banner', async () => {
+  const state=fixture();
+  state.processes.preview={running:false,exit_code:1,log:'/tmp/preview',tail:'device busy',error:'相机被占用，请关闭其他预览'};
+  const {dom,$}=await mount(state);
+  assert.match($('preview-empty').textContent,/相机预览启动失败/);
+  assert.match($('preview-empty').textContent,/相机被占用/);
+  assert.equal($('preview-frame').hasAttribute('src'),false);
+  dom.window.close();
+});
+
+test('control route labels show actual saved routes, including crossed routes', async () => {
+  const state=fixture();
+  state.control_routes=[{controller:'left_controller',device:'piper_right',interface:'can1'}, {controller:'right_controller',device:'piper_left',interface:'can0'}];
+  const {dom,$}=await mount(state);
+  assert.match($('control-routes').textContent,/左手柄 → 逻辑右臂 → can1/);
+  assert.match($('control-routes').textContent,/物理左右仍需现场核对/);
+  dom.window.close();
+});
+
+
+test('dirty bindings block all clean actions even after checking confirmations', async () => {
+  const state=fixture(); readyInventory(state);
+  const {dom,$,calls}=await mount(state);
+  $('piper_left').value='can1'; $('piper_right').value='can0';
+  $('arms-confirm').checked=true; $('launch-confirm').checked=true;
+  $('arms-confirm').dispatchEvent(new dom.window.Event('change'));
+  for (const action of ['inspect','activate_can','preflight','start_collect','start_preview']) {
+    assert.equal(dom.window.document.querySelector(`[data-action="${action}"]`).disabled,true,action);
+    await dom.window.eval(`perform("${action}")`);
+  }
+  assert.equal(calls.filter(c=>c.url==='/api/action').length,0);
+  dom.window.close();
+});
+
+test('pristine page adopts external bindings and clears physical confirmations', async () => {
+  const state=fixture(); readyInventory(state);
+  const {dom,$}=await mount(state);
+  $('arms-confirm').checked=true; $('launch-confirm').checked=true;
+  state.revision='external'; state.bindings.piper_left='can1'; state.bindings.piper_right='can0';
+  await dom.window.eval('poll()');
+  assert.equal($('piper_left').value,'can1');
+  assert.equal($('piper_right').value,'can0');
+  assert.equal($('config-conflict').hidden,true);
+  assert.equal($('arms-confirm').checked,false);
+  assert.equal($('launch-confirm').checked,false);
+  dom.window.close();
+});
+
+test('preview permits headset selection and stopping despite config conflicts', async () => {
+  const state=fixture(); readyInventory(state);
+  const {dom,$}=await mount(state);
+  $('piper_left').value='can1';
+  state.processes.preview={running:true,exit_code:null,log:'/tmp/p',tail:''};
+  state.revision='external';
+  await dom.window.eval('poll()');
+  assert.equal($('piper_left').disabled,true);
+  assert.equal($('vr-device').disabled,false);
+  assert.equal(dom.window.document.querySelector('[data-action="stop_preview"]').disabled,false);
+  dom.window.close();
+});
+
+test('request rejection survives state polling without pretending connection was lost', async () => {
+  const state=fixture(); readyInventory(state);
+  const {dom,$}=await mount(state);
+  const fetch=dom.window.fetch;
+  dom.window.fetch=(url,options)=>url==='/api/action'
+    ? Promise.resolve({ok:false,json:async()=>({error:'上一项操作仍在进行'})}) : fetch(url,options);
+  await dom.window.eval('perform("scan")');
+  await dom.window.eval('poll()');
+  assert.equal($('action-error').hidden,false);
+  assert.match($('action-error').textContent,/上一项操作/);
+  assert.equal($('offline').hidden,true);
+  dom.window.close();
+});
+
+test('completed historical start does not repeatedly clear new launch confirmation', async () => {
+  const state=fixture(); readyInventory(state);
+  state.job={action:'start_collect',status:'done'};
+  state.processes.collect={running:false,exit_code:0,log:'/tmp/log',tail:''};
+  const {dom,$}=await mount(state);
+  $('launch-confirm').checked=true;
+  await dom.window.eval('poll()');
+  assert.equal($('launch-confirm').checked,true);
+  dom.window.close();
+});
+
+test('recording banner separates service startup from recording and accepts only current monitor messages', async () => {
+  const state=fixture();
+  state.episode_guide={trigger:'左 X',abort:'左 Y',hold_ms:150};
+  const {dom,$,calls}=await mount(state);
+  assert.match($('recording-title').textContent,/服务未启动/);
+  assert.match($('recording-hint').textContent,/不必另开采集界面/);
+  state.processes.collect={running:true,log:'session-a',tail:''};
+  await dom.window.eval('poll()');
+  assert.match($('recording-title').textContent,/等待实时录制状态/);
+  const send=(overrides={}, source=$('preview-frame').contentWindow)=>dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
+    origin:dom.window.location.origin, source,
+    data:{type:'rollio-recording-status',session:'session-a',state:'recording',title:'正在录制',hint:'正在采样',elapsed:'2.5 s',receipt:'',...overrides}
+  }));
+  send({session:'old-session'});
+  assert.match($('recording-title').textContent,/等待实时录制状态/);
+  send({},dom.window);
+  assert.match($('recording-title').textContent,/等待实时录制状态/);
+  send();
+  assert.equal($('recording-title').textContent,'正在录制');
+  assert.match($('recording-time').textContent,/2.5 s/);
+  await dom.window.eval('poll()');
+  assert.equal($('recording-title').textContent,'正在录制');
+  const later = dom.window.Date.now() + 6000;
+  dom.window.Date.now = () => later;
+  dom.window.eval('renderRecording()');
+  assert.match($('recording-title').textContent,/等待实时录制状态/);
+  state.processes.collect.running=false;
+  await dom.window.eval('poll()');
+  send();
+  assert.match($('recording-title').textContent,/服务未启动/);
+  assert.equal(calls.filter(call=>call.url==='/api/action').length,0);
+  dom.window.close();
+});
+
+test('recording rejection is visible and clears after a later successful start', async () => {
+  const state=fixture(); state.processes.collect={running:true,log:'session-a',tail:'rollio: episode start blocked; recording requires fresh following permits'};
+  const {dom,$}=await mount(state);
+  assert.equal($('recording-warning').hidden,false);
+  assert.match($('recording-warning').textContent,/没有有效的跟随许可/);
+  state.processes.collect.tail+='\n[RECORDING] episode=2';
+  await dom.window.eval('poll()');
+  assert.equal($('recording-warning').hidden,true);
+  dom.window.close();
+});
+
+test('arm mode feedback and permission are visible and cannot remain ready after expiry', async () => {
+  const state=fixture();state.processes.collect={running:true,log:'teleop-test',tail:''};
+  const {dom,$}=await mount(state);
+  const at=dom.window.Date.now();
+  dom.window.dispatchEvent(new dom.window.MessageEvent('message',{origin:dom.window.location.origin,source:$('preview-frame').contentWindow,
+    data:{type:'rollio-recording-status',session:'teleop-test',state:'idle',title:'待机',hint:'',elapsed:'0.0 s',receipt:'',
+      teleop:[{id:'dual',ready:true,stale:false,expiresAt:at+1500,title:'跟随许可就绪',members:['左侧 / 机械臂：CommandFollowing','右侧 / 机械臂：CommandFollowing'],hint:'可以开始',toggle:'Disabled ↔ CommandFollowing'}]}}));
+  assert.match($('teleop-status').textContent,/左侧.*CommandFollowing/);
+  assert.match($('teleop-status').textContent,/跟随许可就绪/);
+  dom.window.Date.now=()=>at+1700;
+  dom.window.eval('renderRecording()');
+  assert.match($('teleop-status').textContent,/状态已过期/);
+  assert.equal($('teleop-status').querySelector('section').dataset.ready,'false');
   dom.window.close();
 });

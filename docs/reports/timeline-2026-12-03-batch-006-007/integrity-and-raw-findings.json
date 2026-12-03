@@ -1,0 +1,49 @@
+{
+  "all_episode_ids_indices_and_stats_ranges_valid": true,
+  "total_rows": 12770,
+  "episodes": 8,
+  "additional_observations": {
+    "6": {
+      "all_training_rows_within_stop": true,
+      "raw_regressions": []
+    },
+    "7": {
+      "all_training_rows_within_stop": true,
+      "raw_regressions": [
+        {
+          "stream": "piper_left__arm__end_pose",
+          "sample_index": 1230,
+          "previous_us": 25528528,
+          "current_us": 25527684,
+          "delta_ms": -0.844
+        }
+      ],
+      "skew_row_1228_feedback_samples": [
+        {
+          "side": "left",
+          "selected_time_us": 40922771,
+          "age_ms": 10.562,
+          "nearby_sample_times_us": [
+            40902988,
+            40912773,
+            40922771,
+            40933619,
+            40943138
+          ]
+        },
+        {
+          "side": "right",
+          "selected_time_us": 40932916,
+          "age_ms": 0.417,
+          "nearby_sample_times_us": [
+            40917519,
+            40922441,
+            40932916,
+            40942431,
+            40947490
+          ]
+        }
+      ]
+    }
+  }
+}

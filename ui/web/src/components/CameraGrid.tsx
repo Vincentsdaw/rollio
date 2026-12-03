@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react";
-import { MAX_PREVIEW_CAMERAS } from "../lib/camera-layout";
+import { cameraLabel, MAX_PREVIEW_CAMERAS } from "../lib/camera-layout";
 import { incrementGauge, nowMs, recordTiming, setGauge } from "../lib/debug-metrics";
 import type { PreviewDimensions } from "../lib/layout";
 import { codecName } from "../lib/protocol";
 import type { CameraFrame } from "../lib/websocket";
 
 interface CameraGridProps {
+  studio?: boolean;
   cameras: Array<{
     name: string;
     frame: CameraFrame | undefined;
@@ -79,10 +80,12 @@ function VideoCanvasTile({ name, frame }: VideoCanvasTileProps) {
 export function CameraGrid({
   cameras,
   onPreviewSizeChange,
+  studio = false,
 }: CameraGridProps) {
   const mediaMeasureRef = useRef<HTMLDivElement | null>(null);
   const lastPresentedSequenceRef = useRef<Map<string, number>>(new Map());
 
+  const measuredCamera = cameras[0]?.name;
   useEffect(() => {
     const measure = () => {
       const element = mediaMeasureRef.current;
@@ -113,7 +116,7 @@ export function CameraGrid({
     return () => {
       observer.disconnect();
     };
-  }, [cameras.length, onPreviewSizeChange]);
+  }, [cameras.length, measuredCamera, onPreviewSizeChange]);
 
   useEffect(() => {
     const commitStartMs = nowMs();
@@ -176,12 +179,19 @@ export function CameraGrid({
   const columnCount = Math.max(1, Math.min(cameras.length, MAX_PREVIEW_CAMERAS));
   return (
     <div
-      className="camera-grid"
+      className={studio && cameras.length === 3 ? "camera-grid camera-grid--featured" : "camera-grid"}
       style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
     >
       {cameras.map((camera, index) => (
         <section className="panel camera-tile" key={camera.name}>
-          <header className="panel__header">{camera.name}</header>
+          <header className="panel__header">
+            {studio ? cameraLabel(camera.name) : camera.name}
+            {studio && camera.frame && <small className="camera-dimensions" title="当前预览帧的分辨率">
+              预览 {camera.frame.kind === "jpeg"
+                ? `${camera.frame.previewWidth} × ${camera.frame.previewHeight}`
+                : `${camera.frame.width} × ${camera.frame.height}`}
+            </small>}
+          </header>
           <div
             className="camera-tile__media"
             ref={index === 0 ? mediaMeasureRef : undefined}
@@ -202,7 +212,7 @@ export function CameraGrid({
                 data-testid={`camera-placeholder-${camera.name}`}
                 title={camera.previewIssueTitle}
               >
-                {camera.previewIssue ?? "No signal"}
+                {camera.previewIssue ?? (studio ? "等待相机画面" : "No signal")}
               </div>
             )}
             {camera.scalingLocked ? (
@@ -224,9 +234,9 @@ export function CameraGrid({
               </div>
             ) : null}
           </div>
-          <div className="camera-tile__meta">
+          {!studio && <div className="camera-tile__meta">
             {camera.frame ? metaLine(camera.frame) : "Waiting for frames"}
-          </div>
+          </div>}
         </section>
       ))}
     </div>

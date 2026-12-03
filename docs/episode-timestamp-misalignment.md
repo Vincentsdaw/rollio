@@ -2,6 +2,11 @@
 
 调查日期 2026-06-16。样本：`new_episode.mcap`（eager-IDR 修复后录制）。
 
+> 历史报告：以下代码行号和“待实施”状态仅描述当时版本。2026-12-03
+> 检查的合并版本已包含录制窗口过滤、停止后排空和新编码会话请求关键帧，
+> 并带入 RealSense 新时钟映射。当前结论与剩余验收项见
+> [时间轴复核与回归记录](timeline-alignment-audit-2026-12-03.md)。
+
 ## 结论（一句话）
 
 相机起止错位的根因在 **encoder `recording_runtime.rs` 的录制窗口 + 缺新 IDR**，**不在 episode assembler**。传感器本来就对齐窗口；assembler 加 `[start,stop]` 裁剪救不了相机（裁前破解码、裁尾补不了欠采）。

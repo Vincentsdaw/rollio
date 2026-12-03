@@ -2,8 +2,8 @@
 //! indexing instead of always starting at 0.
 //!
 //! Resume is only allowed when `meta/info.json` carries the same
-//! `embedded_config_toml` as the current project (serialized the same way as
-//! at assembly time). Otherwise we refuse to run if episode artifacts already
+//! recording configuration as the current project. A local dataset can move
+//! to another output path. Otherwise we refuse to run if episode artifacts already
 //! exist, so the operator is not left with silent overwrites starting at 0.
 
 use rollio_types::config::{EpisodeFormat, ProjectConfig};
@@ -112,7 +112,22 @@ fn read_info_embedded_config_toml(
 }
 
 fn embedded_configs_match(stored: &str, current: &str) -> bool {
-    normalize_embedded_toml(stored) == normalize_embedded_toml(current)
+    if normalize_embedded_toml(stored) == normalize_embedded_toml(current) {
+        return true;
+    }
+    fn local_config_without_path(text: &str) -> Option<toml::Table> {
+        let mut config = text.parse::<toml::Table>().ok()?;
+        let storage = config.get_mut("storage")?.as_table_mut()?;
+        if storage.get("backend")?.as_str()? != "local" {
+            return None;
+        }
+        storage.remove("output_path")?.as_str()?;
+        Some(config)
+    }
+    matches!(
+        (local_config_without_path(stored), local_config_without_path(current)),
+        (Some(a), Some(b)) if a == b
+    )
 }
 
 fn normalize_embedded_toml(s: &str) -> String {
@@ -178,7 +193,10 @@ fn max_episode_and_line_count_from_jsonl(
         else {
             continue;
         };
-        let idx = u32::try_from(n).unwrap_or(u32::MAX);
+        // Reindexed datasets retain the original recording ID alongside their
+        // dense training ID. Keep new recording IDs above both.
+        let recording_id = value.get("recording_episode_index").and_then(Value::as_u64);
+        let idx = u32::try_from(n.max(recording_id.unwrap_or(n))).unwrap_or(u32::MAX);
         max_index = Some(max_index.map_or(idx, |m| m.max(idx)));
         valid_lines = valid_lines.saturating_add(1);
     }
@@ -299,6 +317,37 @@ mod tests {
     #[test]
     fn embedded_configs_match_ignores_cr_lf() {
         assert!(embedded_configs_match("a = 1\n", "a = 1\r\n"));
+    }
+
+    #[test]
+    fn resume_relocated_local_dataset_preserves_recording_ids(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let config = include_str!("../../config/config.example.toml").parse::<ProjectConfig>()?;
+        let root = resolve_storage_root(&config, tmp.path()).unwrap();
+        fs::create_dir_all(root.join("meta"))?;
+        let mut original = config.clone();
+        original.storage.output_path = Some("previous-location".into());
+        fs::write(
+            root.join("meta/info.json"),
+            serde_json::json!({
+                "embedded_config_toml": toml::to_string(&original)?
+            })
+            .to_string(),
+        )?;
+        fs::write(
+            root.join("meta/episodes.jsonl"),
+            r#"{"episode_index":0,"recording_episode_index":6}"#,
+        )?;
+        let hint = probe_resume(&config, tmp.path())?.unwrap();
+        assert_eq!(
+            (hint.next_episode_index, hint.prior_stored_episode_count),
+            (7, 1)
+        );
+        let mut changed = config;
+        changed.project_name.push_str("-changed");
+        assert!(probe_resume(&changed, tmp.path()).is_err());
+        Ok(())
     }
 
     #[test]

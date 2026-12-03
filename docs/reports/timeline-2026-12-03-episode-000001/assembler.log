@@ -1,0 +1,27 @@
+0 [W] "Config::global_config()" 
+| No config file was loaded, a config with default values will be used. 
+rollio-episode-lerobot: ready pid=344314 cameras=3 observations=6 actions=6 staging_dir=/dev/shm/rollio-xrobot-piper-dual/episodes
+rollio-episode-lerobot: RecordingStart episode=1 start_us=1796283739644751
+rollio-episode-lerobot: progress episode=1 stop=false keep=false camera_eos=0/3 packets=0 observations=1110 actions=864
+rollio-episode-lerobot: progress episode=1 stop=false keep=false camera_eos=0/3 packets=410 observations=4905 actions=4216
+rollio-episode-lerobot: progress episode=1 stop=false keep=false camera_eos=0/3 packets=860 observations=8706 actions=7566
+rollio-episode-lerobot: progress episode=1 stop=false keep=false camera_eos=0/3 packets=1310 observations=12501 actions=11335
+rollio-episode-lerobot: progress episode=1 stop=false keep=false camera_eos=0/3 packets=1760 observations=16263 actions=15133
+rollio-episode-lerobot: RecordingStop episode=1 stop_us=1796283765974735; waiting for Keep and camera EndOfStream
+rollio-episode-lerobot: EndOfStream episode=1 camera=wrist_left/color packets=790
+rollio-episode-lerobot: progress episode=1 stop=true keep=false camera_eos=1/3 packets=2320 observations=20022 actions=17978
+rollio-episode-lerobot: EndOfStream episode=1 camera=third_person/color packets=790
+rollio-episode-lerobot: EndOfStream episode=1 camera=wrist_right/color packets=791
+rollio-episode-lerobot: progress episode=1 stop=true keep=false camera_eos=3/3 packets=2371 observations=20022 actions=17978
+rollio-episode-lerobot: progress episode=1 stop=true keep=false camera_eos=3/3 packets=2371 observations=20022 actions=17978
+rollio-episode-lerobot: EpisodeKeep episode=1; save requested
+rollio-episode-lerobot: staging episode=1 cameras=3 observation_samples=20022 action_samples=17978
+rollio-episode-lerobot: statistics episode=1 building robot rows
+rollio-episode-lerobot: video statistics start path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001/videos/chunk-000/observation.images.wrist_left__color/episode_000001.mp4
+rollio-episode-lerobot: video statistics complete path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001/videos/chunk-000/observation.images.wrist_left__color/episode_000001.mp4 frames=790 elapsed=0.88s
+rollio-episode-lerobot: video statistics start path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001/videos/chunk-000/observation.images.wrist_right__color/episode_000001.mp4
+rollio-episode-lerobot: video statistics complete path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001/videos/chunk-000/observation.images.wrist_right__color/episode_000001.mp4 frames=791 elapsed=0.94s
+rollio-episode-lerobot: video statistics start path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001/videos/chunk-000/observation.images.third_person__color/episode_000001.mp4
+rollio-episode-lerobot: video statistics complete path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001/videos/chunk-000/observation.images.third_person__color/episode_000001.mp4 frames=790 elapsed=0.56s
+rollio-episode-lerobot: statistics episode=1 complete elapsed=2.43s
+rollio-episode-lerobot: staged episode=1 path=/dev/shm/rollio-xrobot-piper-dual/episodes/episode_000001; notifying storage

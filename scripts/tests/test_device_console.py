@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from device_console import Console, ROLES, ROOT, revision, update_bindings
+from device_console import Console, ROLES, ROOT, revision, update_bindings, run
 from device_console_can import activate
 
 from configure_piper_host import render
@@ -34,6 +34,7 @@ class ConsoleTests(unittest.TestCase):
         self.console.video_scan = Mock(return_value=[{'id': self.bindings['third_person']}])
         self.console.adb_scan = Mock(return_value=[{'id': 'headset', 'state': 'device'}])
         self.console.assert_idle = Mock()
+        self.console.assert_cameras_available = Mock()
         self.console.port_open = Mock(return_value=True)
         self.console.scan()
 
@@ -72,6 +73,14 @@ class ConsoleTests(unittest.TestCase):
             self.console.save({'revision': revision(self.template), 'bindings': self.bindings})
         self.assertTrue(self.path.read_text().endswith('# external edit\n'))
 
+    def test_restricted_authorization_has_actionable_error_without_retry(self):
+        for error in ('pkexec must be setuid root', 'The no new privileges flag is set'):
+            result = Mock(returncode=1, stderr=error, stdout='')
+            with patch('subprocess.run', return_value=result) as command:
+                with self.assertRaisesRegex(ValueError, '启动环境不允许系统提权'):
+                    run(['pkexec', 'helper'])
+                command.assert_called_once()
+
     def test_read_only_startup_and_scans_do_not_launch_robot(self):
         self.console.snapshot()
         self.runner.assert_not_called()
@@ -98,6 +107,18 @@ class ConsoleTests(unittest.TestCase):
             self.assertIn('--json', call.args[0])
         for name in ('left.json', 'right.json'):
             self.assertTrue(json.loads((self.path.parent / name).read_text())['complete'])
+
+    def test_snapshot_invalidates_report_on_external_config_or_report_edit(self):
+        self.runner.side_effect = lambda args, **_: json.dumps({'interface': args[2], 'complete': True})
+        self.console.inspect_arms({'confirmed': True})
+        self.assertTrue(all(self.console.snapshot()['verified'].values()))
+        original = self.path.read_text()
+        self.path.write_text(original + '\n# external change\n')
+        self.assertFalse(any(self.console.snapshot()['verified'].values()))
+        self.path.write_text(original)
+        (self.path.parent / 'left.json').write_text('{}')
+        self.assertFalse(self.console.snapshot()['verified']['piper_left'])
+        self.assertTrue(self.console.snapshot()['verified']['piper_right'])
 
     def test_partial_inspection_never_overwrites_previous_report(self):
         path = self.path.parent / 'left.json'
@@ -220,6 +241,35 @@ class ConsoleTests(unittest.TestCase):
         self.console.start_collect({'confirmed': True})
         self.assertEqual(events, [('stop', 'preview'), ('check', None), ('launch', 'collect')])
 
+    def test_external_camera_owner_blocks_launch_and_is_not_killed(self):
+        proc = Mock()
+        proc.parent.name = "1234"
+        for binary in ("rollio-camera-preview", "rollio-device-realsense", "rollio-device-v4l2", "realsense-viewer"):
+            proc.read_bytes.return_value = f"/tmp/{binary}\0run\0".encode()
+            with patch('pathlib.Path.glob', return_value=[proc]):
+                with self.assertRaisesRegex(ValueError, 'PID 1234'):
+                    Console.assert_cameras_available(self.console)
+        self.console.assert_cameras_available.side_effect = ValueError('相机被占用')
+        self.console.launch = Mock()
+        self.console.preflight = Mock()
+        for action in (self.console.start_preview, self.console.open_viewer,
+                       lambda: self.console.start_collect({'confirmed': True})):
+            with self.assertRaisesRegex(ValueError, '相机被占用'):
+                action()
+        self.console.launch.assert_not_called()
+        self.console.preflight.assert_not_called()
+
+    def test_unrelated_process_does_not_block_cameras(self):
+        proc = Mock()
+        proc.read_bytes.return_value = b'/usr/bin/python3\0unrelated.py\0'
+        with patch('pathlib.Path.glob', return_value=[proc]):
+            Console.assert_cameras_available(self.console)
+
+    def test_preview_failure_explains_busy_camera(self):
+        log = self.path.parent / 'preview.log'
+        log.write_text('device-third_person: Device or resource busy (os error 16)')
+        self.assertIn('相机被占用', self.console.process_failure('preview', log))
+
     def test_preview_shutdown_failure_blocks_collection(self):
         preview = Mock()
         preview.poll.return_value = None
@@ -229,6 +279,23 @@ class ConsoleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'still running'):
             self.console.start_collect({'confirmed': True})
         self.console.launch.assert_not_called()
+
+    def test_recording_guide_follows_configured_controller(self):
+        import tomllib
+        config = tomllib.loads(self.template)
+        guide = self.console.episode_guide(config)
+        self.assertEqual((guide['trigger'], guide['abort'], guide['mode'], guide['hold_ms']), ('左 X', '左 Y', '右 A', 150))
+        config['control_groups'][0]['episode_controller']['channel_type'] = 'right_controller'
+        self.assertEqual(self.console.episode_guide(config)['trigger'], '右 A')
+        config['control_groups'] = []
+        self.assertIsNone(self.console.episode_guide(config))
+
+    def test_snapshot_exposes_saved_hand_to_interface_routes(self):
+        routes = self.console.snapshot()['control_routes']
+        self.assertEqual(routes, [
+            {'controller': 'left_controller', 'device': 'piper_left', 'interface': self.bindings['piper_left']},
+            {'controller': 'right_controller', 'device': 'piper_right', 'interface': self.bindings['piper_right']},
+        ])
 
     def test_monitor_routes_to_shared_collection_preview_without_camera_commands(self):
         config = self.console.monitor_config(False)

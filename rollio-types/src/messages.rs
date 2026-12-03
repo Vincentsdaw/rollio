@@ -205,6 +205,24 @@ impl SetupStateMessage {
     }
 }
 
+/// Read-only coordinator snapshot. Never used to grant motion or recording permission.
+#[derive(Debug, Clone, Copy, Default, ZeroCopySend)]
+#[type_name("TeleopStatusMessage")]
+#[repr(C)]
+pub struct TeleopStatusMessage {
+    pub payload: FixedString4096,
+}
+impl TeleopStatusMessage {
+    pub fn try_new(json: &str) -> Result<Self, String> {
+        Ok(Self {
+            payload: fixed_payload_4096(json)?,
+        })
+    }
+    pub fn as_str(&self) -> &str {
+        self.payload.as_str()
+    }
+}
+
 /// Runtime-configurable episode metadata captured at `RecordingStart`.
 pub type EpisodeExtraParams = BTreeMap<String, JsonValue>;
 

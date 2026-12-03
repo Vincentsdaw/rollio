@@ -15,11 +15,13 @@ use rollio_bus::{
     EPISODE_EXTRA_PARAMS_MAX_SERVERS, EPISODE_EXTRA_PARAMS_SERVICE, EPISODE_LIFECYCLE_MAX_NODES,
     EPISODE_LIFECYCLE_MAX_PUBLISHERS, EPISODE_LIFECYCLE_MAX_SUBSCRIBERS, EPISODE_READY_SERVICE,
     EPISODE_STATUS_SERVICE, EPISODE_STORED_SERVICE, SETUP_COMMAND_SERVICE, SETUP_STATE_SERVICE,
+    STATE_BUFFER, STATE_MAX_NODES, STATE_MAX_PUBLISHERS, STATE_MAX_SUBSCRIBERS,
+    TELEOP_STATUS_SERVICE,
 };
 use rollio_types::messages::{
     BackpressureEvent, ControlEvent, DataloopConfigRequest, DataloopConfigResponse, EpisodeCommand,
     EpisodeExtraParamsRequest, EpisodeExtraParamsResponse, EpisodeReady, EpisodeStatus,
-    EpisodeStored, SetupCommandMessage, SetupStateMessage,
+    EpisodeStored, SetupCommandMessage, SetupStateMessage, TeleopStatusMessage,
 };
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,6 +94,8 @@ enum RoleIo {
             iceoryx2::port::publisher::Publisher<ipc::Service, SetupCommandMessage, ()>,
     },
     Collect {
+        teleop_subscriber:
+            iceoryx2::port::subscriber::Subscriber<ipc::Service, TeleopStatusMessage, ()>,
         status_subscriber: iceoryx2::port::subscriber::Subscriber<ipc::Service, EpisodeStatus, ()>,
         ready_subscriber: iceoryx2::port::subscriber::Subscriber<ipc::Service, EpisodeReady, ()>,
         stored_subscriber: iceoryx2::port::subscriber::Subscriber<ipc::Service, EpisodeStored, ()>,
@@ -147,6 +151,17 @@ impl RoleIo {
                 })
             }
             ControlServerRole::Collect => {
+                let teleop_name: ServiceName = TELEOP_STATUS_SERVICE.try_into()?;
+                let teleop_subscriber = node
+                    .service_builder(&teleop_name)
+                    .publish_subscribe::<TeleopStatusMessage>()
+                    .subscriber_max_buffer_size(STATE_BUFFER)
+                    .max_publishers(STATE_MAX_PUBLISHERS)
+                    .max_subscribers(STATE_MAX_SUBSCRIBERS)
+                    .max_nodes(STATE_MAX_NODES)
+                    .open_or_create()?
+                    .subscriber_builder()
+                    .create()?;
                 let status_service_name: ServiceName = EPISODE_STATUS_SERVICE.try_into()?;
                 let status_service = node
                     .service_builder(&status_service_name)
@@ -238,6 +253,7 @@ impl RoleIo {
                 };
 
                 Ok(Self::Collect {
+                    teleop_subscriber,
                     status_subscriber,
                     ready_subscriber,
                     stored_subscriber,
@@ -336,6 +352,7 @@ impl RoleIo {
                 }
             }
             Self::Collect {
+                teleop_subscriber,
                 status_subscriber,
                 ready_subscriber,
                 stored_subscriber,
@@ -343,6 +360,11 @@ impl RoleIo {
                 control_events_subscriber,
                 ..
             } => {
+                // Heartbeat snapshots are not cached: a reconnect waits for fresh coordinator data.
+                while let Some(sample) = teleop_subscriber.receive()? {
+                    let _ = outbound_tx
+                        .send(OutboundMessage::new(sample.payload().as_str().to_owned()));
+                }
                 while let Some(sample) = ready_subscriber.receive()? {
                     let json = protocol::encode_episode_ready(sample.payload());
                     let _ = outbound_tx.send(OutboundMessage::new(json));
@@ -539,4 +561,49 @@ fn dataloop_config_disabled_state() -> String {
         "persisted": false,
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod teleop_status_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn forwards_read_only_teleop_snapshots_without_caching_stale_modes() {
+        // Separate IPC namespace: cannot observe or command a running robot session.
+        let mut config = Config::default();
+        config.global.prefix = format!("rollio-ui-test-{}-", std::process::id())
+            .as_str().try_into()
+            .unwrap();
+        let node = NodeBuilder::new()
+            .config(&config)
+            .signal_handling_mode(SignalHandlingMode::Disabled)
+            .create::<ipc::Service>()
+            .unwrap();
+        let mut io = RoleIo::new(&node, ControlServerRole::Collect, false).unwrap();
+        let name: ServiceName = TELEOP_STATUS_SERVICE.try_into().unwrap();
+        let service = node
+            .service_builder(&name)
+            .publish_subscribe::<TeleopStatusMessage>()
+            .subscriber_max_buffer_size(STATE_BUFFER)
+            .max_publishers(STATE_MAX_PUBLISHERS)
+            .max_subscribers(STATE_MAX_SUBSCRIBERS)
+            .max_nodes(STATE_MAX_NODES)
+            .open_or_create()
+            .unwrap();
+        let publisher = service
+            .publisher_builder()
+            .backpressure_strategy(BackpressureStrategy::DiscardData)
+            .create()
+            .unwrap();
+        let payload = r#"{"type":"teleop_status","group_id":"dual","following_permitted":false}"#;
+        publisher
+            .send_copy(TeleopStatusMessage::try_new(payload).unwrap())
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::broadcast::channel(8);
+        let latest = Arc::new(Mutex::new(Vec::new()));
+        io.poll_once(&tx, &latest).unwrap();
+        assert_eq!(rx.try_recv().unwrap().text.as_str(), payload);
+        assert!(latest.lock().unwrap().is_empty());
+    }
 }

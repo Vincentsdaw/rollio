@@ -308,7 +308,7 @@ fn store_episode_local(
     );
     fs::create_dir_all(&output_root)?;
 
-    let staged_info = read_dataset_info(&request.staging_dir.join("meta/info.json"))?;
+    let mut staged_info = read_dataset_info(&request.staging_dir.join("meta/info.json"))?;
     let info_path = output_root.join("meta/info.json");
     if info_path.exists() {
         let existing = read_dataset_info(&info_path)?;
@@ -321,6 +321,10 @@ fn store_episode_local(
             return Err("dataset metadata is incompatible with this recording; use a new storage.output_path (staged episode retained)".into());
         }
     }
+    // Recording IDs are lifecycle identities and may contain gaps after Abort.
+    // Dataset IDs count only successfully stored episodes. Keep acknowledgements
+    // on the original recording ID so the controller can finish that request.
+    let dataset_episode = next_dataset_episode(&output_root)?;
     // v2.1 indices are continuous across stored episodes, including after restart.
     if staged_info.features.contains_key("index") {
         let offset = if info_path.exists() {
@@ -334,6 +338,22 @@ fn store_episode_local(
             &staged_info,
             offset,
         )?;
+    }
+    normalize_episode_id(
+        &request.staging_dir,
+        request.episode_index,
+        dataset_episode,
+        &staged_info,
+    )?;
+    staged_info.total_chunks = dataset_episode / staged_info.chunks_size.max(1) + 1;
+    eprintln!(
+        "rollio-storage-local-lerobot: recording_episode={} dataset_episode={dataset_episode}",
+        request.episode_index
+    );
+    // Never silently replace an earlier saved shard, including after a partial
+    // store. Leave staging available for recovery instead.
+    for tree in ["data", "videos", "raw"] {
+        ensure_no_file_collisions(&request.staging_dir.join(tree), &output_root.join(tree))?;
     }
     merge_tree_if_present(&request.staging_dir.join("data"), &output_root.join("data"))?;
     merge_tree_if_present(
@@ -366,6 +386,179 @@ fn store_episode_local(
     Ok(output_root)
 }
 
+fn next_dataset_episode(root: &Path) -> Result<u32, Box<dyn Error>> {
+    let path = root.join("meta/info.json");
+    if !path.exists() {
+        return Ok(0);
+    }
+    let info = read_dataset_info(&path)?;
+    let mut ids = Vec::new();
+    for line in fs::read_to_string(root.join("meta/episodes.jsonl"))?.lines() {
+        let row: serde_json::Value = serde_json::from_str(line)?;
+        ids.push(
+            row["episode_index"]
+                .as_u64()
+                .ok_or("invalid dataset episode ID")?,
+        );
+    }
+    ids.sort_unstable();
+    if ids != (0..u64::from(info.total_episodes)).collect::<Vec<_>>() {
+        return Err("dataset episode IDs are not contiguous; create a normalized copy with scripts/reindex_lerobot_dataset.py and use that output_path (staged episode retained)".into());
+    }
+    Ok(info.total_episodes)
+}
+
+fn episode_data_path(root: &Path, info: &DatasetInfo, episode: u32) -> PathBuf {
+    let chunk = format!("{:03}", episode / info.chunks_size.max(1));
+    root.join(
+        info.data_path
+            .replace("{episode_chunk:03d}", &chunk)
+            .replace("{chunk_index:03d}", &chunk)
+            .replace("{episode_index:06d}", &format!("{episode:06}")),
+    )
+}
+
+fn ensure_no_file_collisions(source: &Path, destination: &Path) -> Result<(), Box<dyn Error>> {
+    if !source.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            ensure_no_file_collisions(&entry.path(), &target)?;
+        } else if target.exists() {
+            return Err(format!(
+                "refusing to overwrite dataset artifact {}",
+                target.display()
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn normalize_episode_id(
+    root: &Path,
+    recording_id: u32,
+    dataset_id: u32,
+    info: &DatasetInfo,
+) -> Result<(), Box<dyn Error>> {
+    use arrow_array::{ArrayRef, Int64Array, RecordBatch, RecordBatchReader};
+    use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
+    use std::sync::Arc;
+
+    if recording_id != dataset_id && info.features.contains_key("episode_index") {
+        let path = episode_data_path(root, info, recording_id);
+        let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&path)?)?.build()?;
+        let temporary = path.with_extension("parquet.episode-id");
+        let mut writer = ArrowWriter::try_new(File::create(&temporary)?, reader.schema(), None)?;
+        for batch in reader {
+            let batch = batch?;
+            let mut columns = batch.columns().to_vec();
+            let column = batch.schema().index_of("episode_index")?;
+            columns[column] = Arc::new(Int64Array::from(vec![
+                i64::from(dataset_id);
+                batch.num_rows()
+            ])) as ArrayRef;
+            writer.write(&RecordBatch::try_new(batch.schema(), columns)?)?;
+        }
+        writer.close()?;
+        fs::rename(temporary, path)?;
+    }
+    for file in ["episodes.jsonl", "episodes_stats.jsonl"] {
+        let path = root.join("meta").join(file);
+        if !path.exists() {
+            continue;
+        }
+        let mut rows = Vec::new();
+        for line in fs::read_to_string(&path)?.lines() {
+            let mut row: serde_json::Value = serde_json::from_str(line)?;
+            if row["episode_index"].as_u64() != Some(u64::from(recording_id)) {
+                return Err("staged metadata does not match recording ID".into());
+            }
+            row["episode_index"] = dataset_id.into();
+            row["recording_episode_index"] = recording_id.into();
+            if let Some(stats) = row
+                .get_mut("stats")
+                .and_then(|v| v.get_mut("episode_index"))
+            {
+                for key in ["min", "max", "mean"] {
+                    stats[key] = serde_json::json!([dataset_id]);
+                }
+                stats["std"] = serde_json::json!([0.0]);
+            }
+            rows.push(serde_json::to_string(&row)?);
+        }
+        fs::write(path, format!("{}\n", rows.join("\n")))?;
+    }
+    if recording_id != dataset_id {
+        for tree in ["data", "videos", "raw"] {
+            remap_episode_paths(
+                &root.join(tree),
+                recording_id,
+                dataset_id,
+                info.chunks_size.max(1),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn remap_episode_paths(
+    root: &Path,
+    old: u32,
+    new: u32,
+    chunks_size: u32,
+) -> Result<(), Box<dyn Error>> {
+    if !root.exists() {
+        return Ok(());
+    }
+    fn files(root: &Path, output: &mut Vec<PathBuf>) -> io::Result<()> {
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                files(&entry.path(), output)?;
+            } else {
+                output.push(entry.path());
+            }
+        }
+        Ok(())
+    }
+    let mut paths = Vec::new();
+    files(root, &mut paths)?;
+    let old_stem = format!("episode_{old:06}");
+    let new_stem = format!("episode_{new:06}");
+    let old_chunk = format!("chunk-{:03}", old / chunks_size);
+    for path in paths {
+        let mut target = root.to_path_buf();
+        for component in path.strip_prefix(root)?.components() {
+            let value = component
+                .as_os_str()
+                .to_str()
+                .ok_or("non-UTF8 artifact path")?;
+            let mapped = if value == old_chunk {
+                format!("chunk-{:03}", new / chunks_size)
+            } else if value == old_stem {
+                new_stem.clone()
+            } else if let Some(suffix) = value.strip_prefix(&format!("{old_stem}.")) {
+                format!("{new_stem}.{suffix}")
+            } else {
+                value.to_string()
+            };
+            target.push(mapped);
+        }
+        if target != path {
+            if target.exists() {
+                return Err("staged episode rename collision".into());
+            }
+            fs::create_dir_all(target.parent().ok_or("missing target parent")?)?;
+            fs::rename(path, target)?;
+        }
+    }
+    Ok(())
+}
+
 fn rebase_indices(
     root: &Path,
     episode: u32,
@@ -375,14 +568,7 @@ fn rebase_indices(
     use arrow_array::{ArrayRef, Int64Array, RecordBatch, RecordBatchReader};
     use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
     use std::sync::Arc;
-    let path = root.join(
-        info.data_path
-            .replace(
-                "{episode_chunk:03d}",
-                &format!("{:03}", episode / info.chunks_size.max(1)),
-            )
-            .replace("{episode_index:06d}", &format!("{episode:06}")),
-    );
+    let path = episode_data_path(root, info, episode);
     let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&path)?)?.build()?;
     let temporary = path.with_extension("parquet.reindex");
     let mut writer = ArrowWriter::try_new(File::create(&temporary)?, reader.schema(), None)?;
@@ -553,6 +739,216 @@ fn move_or_copy_file(source: &Path, destination: &Path) -> Result<(), Box<dyn Er
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn discarded_recording_ids_become_dense_dataset_ids_across_chunks() {
+        use arrow_array::{ArrayRef, Int64Array, RecordBatch};
+        use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
+        use std::sync::Arc;
+        let root = temp_dir("dense-episode-ids");
+        let config = test_config(root.clone());
+        for (recording_id, dataset_id) in [(1, 0), (4, 1), (7, 2)] {
+            let staging = write_staged_episode(temp_dir("dense-stage"), recording_id, 2);
+            // Exercise both skipped IDs and a different destination chunk.
+            for tree in ["data", "videos", "raw"] {
+                fs::rename(
+                    staging.join(tree).join("chunk-000"),
+                    staging
+                        .join(tree)
+                        .join(format!("chunk-{:03}", recording_id / 2)),
+                )
+                .unwrap_or_else(|e| {
+                    if recording_id / 2 != 0 {
+                        panic!("{e}");
+                    }
+                });
+            }
+            let info_path = staging.join("meta/info.json");
+            let mut info = read_dataset_info(&info_path).unwrap();
+            info.chunks_size = 2;
+            for name in ["index", "global_index", "episode_index"] {
+                info.features.insert(
+                    name.into(),
+                    FeatureSpec {
+                        dtype: "int64".into(),
+                        shape: vec![1],
+                        names: None,
+                        video_info: None,
+                    },
+                );
+            }
+            fs::write(&info_path, serde_json::to_vec(&info).unwrap()).unwrap();
+            let batch = RecordBatch::try_from_iter([
+                (
+                    "index",
+                    Arc::new(Int64Array::from(vec![99, 100])) as ArrayRef,
+                ),
+                (
+                    "global_index",
+                    Arc::new(Int64Array::from(vec![99, 100])) as ArrayRef,
+                ),
+                (
+                    "episode_index",
+                    Arc::new(Int64Array::from(vec![i64::from(recording_id); 2])) as ArrayRef,
+                ),
+            ])
+            .unwrap();
+            let mut writer = ArrowWriter::try_new(
+                File::create(episode_data_path(&staging, &info, recording_id)).unwrap(),
+                batch.schema(),
+                None,
+            )
+            .unwrap();
+            writer.write(&batch).unwrap();
+            writer.close().unwrap();
+            fs::write(staging.join("meta/episodes_stats.jsonl"), serde_json::json!({
+                "episode_index": recording_id,
+                "stats": {"episode_index": {"min":[recording_id],"max":[recording_id],"mean":[recording_id],"std":[0.0],"count":[2]}}
+            }).to_string()).unwrap();
+            store_episode_local(
+                &config,
+                &EpisodeReadyRequest {
+                    episode_index: recording_id,
+                    staging_dir: staging,
+                },
+            )
+            .unwrap();
+            let mut reader = ParquetRecordBatchReaderBuilder::try_new(
+                File::open(episode_data_path(&root, &info, dataset_id)).unwrap(),
+            )
+            .unwrap()
+            .build()
+            .unwrap();
+            let batch = reader.next().unwrap().unwrap();
+            let ids = batch
+                .column_by_name("episode_index")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            assert_eq!(ids.values().as_ref(), &[i64::from(dataset_id); 2]);
+            let indices = batch
+                .column_by_name("index")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            assert_eq!(
+                indices.values().as_ref(),
+                &[i64::from(dataset_id) * 2, i64::from(dataset_id) * 2 + 1]
+            );
+            assert!(root
+                .join(format!(
+                    "videos/chunk-{:03}/camera_top/episode_{dataset_id:06}.mp4",
+                    dataset_id / 2
+                ))
+                .exists());
+            assert!(root
+                .join(format!(
+                    "raw/chunk-{:03}/episode_{dataset_id:06}/robot_a__arm__joint_position.parquet",
+                    dataset_id / 2
+                ))
+                .exists());
+            let rows = fs::read_to_string(root.join("meta/episodes_stats.jsonl")).unwrap();
+            let last: serde_json::Value =
+                serde_json::from_str(rows.lines().last().unwrap()).unwrap();
+            assert_eq!(last["episode_index"], dataset_id);
+            assert_eq!(last["recording_episode_index"], recording_id);
+            assert_eq!(last["stats"]["episode_index"]["mean"][0], dataset_id);
+        }
+        let info = read_dataset_info(&root.join("meta/info.json")).unwrap();
+        assert_eq!(info.total_episodes, 3);
+        assert_eq!(info.total_chunks, 2);
+        assert_eq!(info.splits["train"], "0:3");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_sparse_existing_metadata_before_touching_staging() {
+        let root = temp_dir("sparse-existing");
+        let config = test_config(root.clone());
+        let first = write_staged_episode(temp_dir("sparse-first"), 0, 2);
+        store_episode_local(
+            &config,
+            &EpisodeReadyRequest {
+                episode_index: 0,
+                staging_dir: first,
+            },
+        )
+        .unwrap();
+        fs::write(
+            root.join("meta/episodes.jsonl"),
+            "{\"episode_index\":2,\"length\":2}\n",
+        )
+        .unwrap();
+        let staged = write_staged_episode(temp_dir("sparse-next"), 3, 2);
+        let result = store_episode_local(
+            &config,
+            &EpisodeReadyRequest {
+                episode_index: 3,
+                staging_dir: staged.clone(),
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains("not contiguous"));
+        assert!(staged
+            .join("data/chunk-000/episode_000003.parquet")
+            .exists());
+        assert!(!root.join("data/chunk-000/episode_000001.parquet").exists());
+        fs::remove_dir_all(staged).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn storage_receipt_keeps_recording_id_after_dataset_renumbering() {
+        let root = temp_dir("receipt-recording-id");
+        let staging = write_staged_episode(temp_dir("receipt-stage"), 7, 2);
+        let (tx, rx) = mpsc::channel();
+        let (events, results) = mpsc::channel();
+        tx.send(WorkerCommand::Store(EpisodeReadyRequest {
+            episode_index: 7,
+            staging_dir: staging,
+        }))
+        .unwrap();
+        tx.send(WorkerCommand::Shutdown).unwrap();
+        worker_main(test_config(root.clone()), rx, events).unwrap();
+        assert!(matches!(
+            results.recv().unwrap(),
+            WorkerEvent::Stored {
+                episode_index: 7,
+                ..
+            }
+        ));
+        assert!(root.join("data/chunk-000/episode_000000.parquet").exists());
+        assert!(matches!(
+            results.recv().unwrap(),
+            WorkerEvent::ShutdownComplete
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_overwrite_an_existing_shard() {
+        let root = temp_dir("collision-root");
+        let path = root.join("data/chunk-000/episode_000000.parquet");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"valuable existing data").unwrap();
+        let staging = write_staged_episode(temp_dir("collision-stage"), 0, 2);
+        let result = store_episode_local(
+            &test_config(root.clone()),
+            &EpisodeReadyRequest {
+                episode_index: 0,
+                staging_dir: staging.clone(),
+            },
+        );
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("refusing to overwrite"));
+        assert_eq!(fs::read(path).unwrap(), b"valuable existing data");
+        assert!(staging.exists());
+        fs::remove_dir_all(staging).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn stores_continuous_indices_and_matching_statistics_across_episodes() {

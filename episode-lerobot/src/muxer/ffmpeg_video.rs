@@ -168,6 +168,48 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    #[test]
+    fn mp4_preserves_each_cameras_offset_from_controller_start() -> Result<(), Box<dyn Error>> {
+        let Some(mut stream) = build_annex_b_h264_stream()? else {
+            eprintln!("skipping: libx264 encoder unavailable");
+            return Ok(());
+        };
+        let dir = temp_dir("rollio-shared-video-timeline-test")?;
+        // Cameras need not expose at the same instant. Muxing must preserve
+        // their relative offsets, rather than independently rebasing to zero.
+        for (camera, offset) in [("left", 66_667_i64), ("right", 133_333)] {
+            for (i, packet) in stream.packets.iter_mut().enumerate() {
+                let pts = offset + i as i64 * FRAME_DURATION_US;
+                packet.header.pts_us = pts;
+                packet.header.dts_us = pts;
+                packet.header.source_timestamp_us = 1_000_000 + pts as u64;
+            }
+            let target = dir.join(format!("{camera}.mp4"));
+            write_stream(&target, &stream)?;
+            let mut input = ffmpeg::format::input(&target)?;
+            let times: Vec<_> = input
+                .packets()
+                .map(|(video, packet)| {
+                    let tb = video.time_base();
+                    packet.pts().unwrap() as f64 * f64::from(tb.numerator())
+                        / f64::from(tb.denominator())
+                        * 1_000_000.0
+                })
+                .collect();
+            assert_eq!(times.len(), FRAME_COUNT);
+            for (i, actual) in times.iter().enumerate() {
+                let expected = offset + i as i64 * FRAME_DURATION_US;
+                // MP4 edit lists use a millisecond movie timebase by default.
+                assert!(
+                    (*actual - expected as f64).abs() < 1_000.0,
+                    "{camera} frame {i}: PTS {actual} must remain near {expected}"
+                );
+            }
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     pub(crate) fn build_annex_b_h264_stream(
     ) -> Result<Option<RecordingStreamBuffer>, Box<dyn Error>> {
         ffmpeg::init().ok();

@@ -1,0 +1,124 @@
+{
+  "episodes": {
+    "6": {
+      "skew_bad_rows": [],
+      "video_gaps": [
+        {
+          "camera": "wrist_left__color-ffprobe",
+          "frame_before": 487,
+          "from_s": 16.237066,
+          "to_s": 16.303747,
+          "gap_ms": 66.681
+        }
+      ],
+      "stop_notice_delay_ms": 0.057,
+      "stop_events": [],
+      "last_training_timestamp_s": 44.666667
+    },
+    "7": {
+      "skew_bad_rows": [
+        {
+          "frame": 1228,
+          "time_s": 40.933333,
+          "skew_ms": 10.145
+        }
+      ],
+      "video_gaps": [],
+      "stop_notice_delay_ms": 0.044,
+      "stop_events": [],
+      "last_training_timestamp_s": 69.4
+    }
+  },
+  "dataset": {
+    "total_episodes": 8,
+    "actual_episode_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "split": {
+      "train": "0:8"
+    },
+    "total_frames": 12770,
+    "sum_actual_rows": 12770,
+    "rows": [
+      {
+        "episode": 0,
+        "rows": 26,
+        "index_first": 0,
+        "index_last": 25,
+        "stored_episode_ids": [
+          0
+        ]
+      },
+      {
+        "episode": 1,
+        "rows": 790,
+        "index_first": 26,
+        "index_last": 815,
+        "stored_episode_ids": [
+          1
+        ]
+      },
+      {
+        "episode": 2,
+        "rows": 2550,
+        "index_first": 816,
+        "index_last": 3365,
+        "stored_episode_ids": [
+          2
+        ]
+      },
+      {
+        "episode": 3,
+        "rows": 2198,
+        "index_first": 3366,
+        "index_last": 5563,
+        "stored_episode_ids": [
+          3
+        ]
+      },
+      {
+        "episode": 4,
+        "rows": 1987,
+        "index_first": 5564,
+        "index_last": 7550,
+        "stored_episode_ids": [
+          4
+        ]
+      },
+      {
+        "episode": 5,
+        "rows": 1795,
+        "index_first": 7551,
+        "index_last": 9345,
+        "stored_episode_ids": [
+          5
+        ]
+      },
+      {
+        "episode": 6,
+        "rows": 1341,
+        "index_first": 9346,
+        "index_last": 10686,
+        "stored_episode_ids": [
+          6
+        ]
+      },
+      {
+        "episode": 7,
+        "rows": 2083,
+        "index_first": 10687,
+        "index_last": 12769,
+        "stored_episode_ids": [
+          7
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,191 @@
+{
+  "episode": 0,
+  "frames": 26,
+  "fps": 30,
+  "streams": {
+    "piper_left__arm/joint_position_sent": {
+      "samples": 176,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 2.369,
+        "p95_ms": 5.172,
+        "max_ms": 5.198
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_left__gripper/parallel_position_sent": {
+      "samples": 80,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 6.919,
+        "p95_ms": 10.189,
+        "max_ms": 10.33
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_right__arm/joint_position_sent": {
+      "samples": 176,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 1.817,
+        "p95_ms": 4.906,
+        "max_ms": 5.305
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_right__gripper/parallel_position_sent": {
+      "samples": 80,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 7.195,
+        "p95_ms": 10.33,
+        "max_ms": 10.489
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_left__arm/end_effector_pose": {
+      "samples": 118,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 4.946,
+        "p95_ms": 9.944,
+        "max_ms": 9.947
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_left__arm/joint_position": {
+      "samples": 118,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 4.946,
+        "p95_ms": 9.944,
+        "max_ms": 9.947
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_left__gripper/parallel_position": {
+      "samples": 118,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 4.83,
+        "p95_ms": 9.831,
+        "max_ms": 9.852
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_right__arm/end_effector_pose": {
+      "samples": 116,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 3.729,
+        "p95_ms": 8.711,
+        "max_ms": 8.732
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_right__arm/joint_position": {
+      "samples": 116,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 3.729,
+        "p95_ms": 8.711,
+        "max_ms": 8.732
+      },
+      "frames_over_age_limit": 0
+    },
+    "piper_right__gripper/parallel_position": {
+      "samples": 116,
+      "frames_without_prior": 0,
+      "row_value_mismatch": 0,
+      "age": {
+        "median_ms": 3.596,
+        "p95_ms": 8.602,
+        "max_ms": 8.613
+      },
+      "frames_over_age_limit": 0
+    }
+  },
+  "joint_feedback_skew": {
+    "piper_left__arm <-> piper_right__arm": {
+      "paired_frames": 26,
+      "frames_over_limit": 0,
+      "skew": {
+        "median_ms": 1.27,
+        "p95_ms": 6.222,
+        "max_ms": 6.25
+      }
+    }
+  },
+  "videos": {
+    "third_person__color": {
+      "frames": 26,
+      "first_pts_ms": 15.0,
+      "last_pts_ms": 851.006,
+      "geometry_matches": true,
+      "nearest_frame_distance": {
+        "median_ms": 15.639,
+        "p95_ms": 17.707,
+        "max_ms": 17.707
+      },
+      "frame_gap": {
+        "median_ms": 32.032,
+        "p95_ms": 36.043,
+        "max_ms": 36.053
+      },
+      "rows_without_nearby_video": 0,
+      "passed": true
+    },
+    "wrist_left__color": {
+      "frames": 27,
+      "first_pts_ms": 16.0,
+      "last_pts_ms": 882.868,
+      "geometry_matches": true,
+      "nearest_frame_distance": {
+        "median_ms": 16.09,
+        "p95_ms": 16.185,
+        "max_ms": 16.194
+      },
+      "frame_gap": {
+        "median_ms": 33.341,
+        "p95_ms": 33.342,
+        "max_ms": 33.342
+      },
+      "rows_without_nearby_video": 0,
+      "passed": true
+    },
+    "wrist_right__color": {
+      "frames": 27,
+      "first_pts_ms": 10.0,
+      "last_pts_ms": 876.86,
+      "geometry_matches": true,
+      "nearest_frame_distance": {
+        "median_ms": 10.094,
+        "p95_ms": 10.18,
+        "max_ms": 10.187
+      },
+      "frame_gap": {
+        "median_ms": 33.341,
+        "p95_ms": 33.342,
+        "max_ms": 33.342
+      },
+      "rows_without_nearby_video": 0,
+      "passed": true
+    }
+  },
+  "limits_ms": {
+    "joint_feedback_age": 15,
+    "joint_feedback_skew": 10,
+    "other_stream_age": 100,
+    "video_gap": 100
+  },
+  "passed": true
+}

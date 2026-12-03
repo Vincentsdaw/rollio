@@ -29,7 +29,7 @@ function jpeg(name = "wrist_left/color") {
 }
 describe("read-only console camera monitor",()=>{
   afterEach(()=>vi.useRealTimers());
-  it("never sends collection commands or preview resize requests, including keyboard shortcuts",()=>{
+  it("waits for camera capabilities and ignores recording shortcuts",()=>{
     vi.useFakeTimers(); const {control,preview}=mount();
     fireEvent.keyDown(window,{key:'s'}); fireEvent.keyDown(window,{key:'x'});
     act(()=>vi.advanceTimersByTime(1100));
@@ -38,6 +38,20 @@ describe("read-only console camera monitor",()=>{
     expect(screen.getByLabelText('左腕相机')).toBeTruthy();
     expect(screen.getByLabelText('右腕相机')).toBeTruthy();
     expect(screen.getByLabelText('第三视角')).toBeTruthy();
+  });
+  it.each([true, false])("requests 640×480 once on the preview socket (standalone=%s)", standalone => {
+    vi.useFakeTimers(); const {preview, control} = mount(standalone);
+    const cameras = ["wrist_left/color", "wrist_right/color", "third_person/color"].map(name => ({name}));
+    const announce = (locked: boolean) => act(() => {
+      preview.sockets[0].emitMessage(JSON.stringify({type:"stream_info", robots:[],
+        cameras:cameras.map(camera => ({...camera, scaling_locked:locked}))}));
+      vi.advanceTimersByTime(32);
+    });
+    const sizes = () => preview.sockets[0].sent.map(msg => JSON.parse(msg)).filter(msg => msg.action === "set_preview_size");
+    announce(true); expect(sizes()).toHaveLength(0);
+    announce(false); announce(false);
+    expect(sizes()).toEqual([{type:"command", action:"set_preview_size",width:640,height:480}]);
+    expect(control.sockets.flatMap(socket => socket.sent)).toEqual([]);
   });
   it("shows actual recording and stored broadcasts separately",()=>{
     vi.useFakeTimers(); const {control}=mount();
@@ -49,6 +63,33 @@ describe("read-only console camera monitor",()=>{
     act(()=>control.sockets[0].close());
     expect(screen.getByText('等待录制状态')).toBeTruthy();
     expect(screen.queryByText(/最近保存：第 2 集/)).toBeNull();
+  });
+  it("distinguishes sampling stop, save request, storage receipt and discard",()=>{
+    vi.useFakeTimers(); const {control}=mount();
+    const emit=(message:object)=>act(()=>{control.sockets[0].emitMessage(JSON.stringify(message));vi.advanceTimersByTime(20);});
+    emit({type:'episode_status',state:'pending',elapsed_ms:2300,episode_count:1});
+    expect(screen.getByText('待确认保存')).toBeTruthy();
+    expect(screen.getByText(/采样已停止，尚未确认保存/)).toBeTruthy();
+    emit({type:'episode_kept',episode_index:0});
+    expect(screen.getByText(/已请求保存，等待存储完成/)).toBeTruthy();
+    expect(screen.queryByText(/最近保存：/)).toBeNull();
+    emit({type:'episode_ready',episode_index:0});
+    expect(screen.getByText(/数据已整理，等待存储完成/)).toBeTruthy();
+    emit({type:'episode_stored',episode_index:0,output_path:'/output/episode_0'});
+    expect(screen.getByText(/最近保存：第 0 集/)).toBeTruthy();
+    emit({type:'episode_discarded',episode_index:1});
+    expect(screen.getByText('第 1 集：已丢弃')).toBeTruthy();
+    expect(control.sockets[0].sent).toEqual([]);
+  });
+  it("reconnect waits for new recording and outcome messages",()=>{
+    vi.useFakeTimers(); const {control}=mount();
+    act(()=>{control.sockets[0].emitMessage(JSON.stringify({type:'episode_status',state:'recording',elapsed_ms:4000,episode_count:1}));vi.advanceTimersByTime(20);});
+    expect(screen.getByText('正在录制')).toBeTruthy();
+    act(()=>control.sockets[0].close());
+    act(()=>vi.advanceTimersByTime(5000));
+    act(()=>control.sockets[control.sockets.length-1].open());
+    expect(screen.queryByText('正在录制')).toBeNull();
+    expect(screen.getByText('等待录制状态')).toBeTruthy();
   });
   it("pausing tears down preview socket without interrupting collection status",()=>{
     const {control,preview}=mount();
