@@ -21,6 +21,10 @@ interface CameraGridProps {
     previewIssueTitle?: string;
   }>;
   onPreviewSizeChange?: (size: PreviewDimensions) => void;
+  /** Studio only: promote a secondary tile to the main view. */
+  onSelect?: (name: string) => void;
+  /** Studio only: mark the main tile with a REC ring while sampling. */
+  recording?: boolean;
 }
 
 function metaLine(frame: CameraFrame): string {
@@ -81,6 +85,8 @@ export function CameraGrid({
   cameras,
   onPreviewSizeChange,
   studio = false,
+  onSelect,
+  recording = false,
 }: CameraGridProps) {
   const mediaMeasureRef = useRef<HTMLDivElement | null>(null);
   const lastPresentedSequenceRef = useRef<Map<string, number>>(new Map());
@@ -177,21 +183,44 @@ export function CameraGrid({
   // hid every tile past the cap; the operator was left wondering why a
   // configured stream looked offline.
   const columnCount = Math.max(1, Math.min(cameras.length, MAX_PREVIEW_CAMERAS));
+  const featured = studio && cameras.length === 3;
+  const classes = ["camera-grid"];
+  if (featured) classes.push("camera-grid--featured");
+  if (studio) classes.push("camera-grid--studio");
+  if (studio && recording) classes.push("camera-grid--recording");
   return (
     <div
-      className={studio && cameras.length === 3 ? "camera-grid camera-grid--featured" : "camera-grid"}
+      className={classes.join(" ")}
       style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
     >
-      {cameras.map((camera, index) => (
-        <section className="panel camera-tile" key={camera.name}>
-          <header className="panel__header">
-            {studio ? cameraLabel(camera.name) : camera.name}
-            {studio && camera.frame && <small className="camera-dimensions" title="当前预览帧的分辨率">
-              预览 {camera.frame.kind === "jpeg"
-                ? `${camera.frame.previewWidth} × ${camera.frame.previewHeight}`
-                : `${camera.frame.width} × ${camera.frame.height}`}
-            </small>}
-          </header>
+      {cameras.map((camera, index) => {
+        const label = studio ? cameraLabel(camera.name) : camera.name;
+        const dims = camera.frame
+          ? camera.frame.kind === "jpeg"
+            ? `${camera.frame.previewWidth} × ${camera.frame.previewHeight}`
+            : `${camera.frame.width} × ${camera.frame.height}`
+          : null;
+        const selectable = studio && onSelect != null && featured && index > 0;
+        return (
+        <section
+          className={`panel camera-tile${selectable ? " camera-tile--selectable" : ""}`}
+          key={camera.name}
+          data-live={camera.frame != null}
+          title={studio && dims ? `${label} · 预览 ${dims}` : undefined}
+          {...(selectable ? {
+            role: "button",
+            tabIndex: 0,
+            "aria-label": `将${label}设为主画面`,
+            onClick: () => onSelect(camera.name),
+            onKeyDown: (event: React.KeyboardEvent) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onSelect(camera.name);
+              }
+            },
+          } : {})}
+        >
+          <header className="panel__header">{label}</header>
           <div
             className="camera-tile__media"
             ref={index === 0 ? mediaMeasureRef : undefined}
@@ -215,6 +244,12 @@ export function CameraGrid({
                 {camera.previewIssue ?? (studio ? "等待相机画面" : "No signal")}
               </div>
             )}
+            {studio && recording && index === 0 ? (
+              <span className="camera-tile__rec" aria-hidden="true">REC</span>
+            ) : null}
+            {selectable ? (
+              <span className="camera-tile__promote" aria-hidden="true">设为主画面</span>
+            ) : null}
             {camera.scalingLocked ? (
               <div
                 className="camera-tile__lock"
@@ -238,7 +273,8 @@ export function CameraGrid({
             {camera.frame ? metaLine(camera.frame) : "Waiting for frames"}
           </div>}
         </section>
-      ))}
+        );
+      })}
     </div>
   );
 }

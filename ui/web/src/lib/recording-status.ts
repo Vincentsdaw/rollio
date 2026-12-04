@@ -18,3 +18,16 @@ export function recordingSummary(connected: boolean, status: EpisodeStatusMessag
     elapsed: episode ? `${(episode.elapsed_ms / 1000).toFixed(1)} s` : "—"};
 }
 
+/** `mm:ss.s` — easier to read at a glance than raw seconds. */
+export function formatElapsed(ms: number): string {
+  const safe = Math.max(0, ms);
+  const minutes = Math.floor(safe / 60_000);
+  const seconds = (safe % 60_000) / 1000;
+  return `${String(minutes).padStart(2, "0")}:${seconds.toFixed(1).padStart(4, "0")}`;
+}
+
+/** Matches the dataset's on-disk episode naming (`episode_000006`). */
+export function episodeName(index: number): string {
+  return `episode_${String(index).padStart(6, "0")}`;
+}
+

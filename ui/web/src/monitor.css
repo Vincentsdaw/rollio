@@ -1,3 +1,223 @@
-body.monitor-page{color-scheme:light;background:#fff;color:#354b3c;font-family:Inter,"Noto Sans CJK SC",system-ui,sans-serif;margin:0;min-width:0}body.monitor-page #root{min-height:0}.monitor-root{padding:16px;--border:#e1e8de;--panel:#f8faf6;--panel-strong:#f3f6f0;--text-muted:#80917a;--text:#354b3c;--bg:#fff;--accent:#397653}.monitor-toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:14px}.monitor-toolbar button{background:#fff;border:1px solid #dce5d7;color:#58774c;font:inherit;font-size:11px;border-radius:7px;padding:8px 12px;cursor:pointer}.monitor-status{display:inline-block;font-size:11px;padding:5px 9px;background:#edf5e9;color:#4f7c3f;border-radius:5px}.monitor-status.recording{background:#fff0eb;color:#b25438}.monitor-connection{font-size:10px;color:#899981;margin-left:12px}.monitor-episode{display:flex;gap:22px;flex-wrap:wrap;background:#f5f8f2;border:1px solid #e8ede3;border-radius:7px;padding:10px 12px;margin-bottom:16px;font-size:10px;color:#7c8f71;overflow-wrap:anywhere}.monitor-episode strong{font-weight:600;color:#507140}.monitor-cameras{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.monitor-camera{min-width:0}.monitor-root .camera-grid{display:block!important;gap:0;min-height:0}.monitor-root .camera-tile{border:1px solid #e0e7db;border-radius:8px;overflow:hidden;background:#f4f7f0;box-shadow:none}.monitor-root .panel__header{font-family:inherit;background:#f5f8f1;color:#5b7750;font-size:11px;border-bottom:1px solid #e2e9dc;min-height:0;padding:10px 12px}.monitor-root .camera-tile__media{height:auto;aspect-ratio:4/3;background:#202b23;min-height:0}.monitor-root .camera-tile__placeholder{color:#a3b49a;font-size:11px}.monitor-root .camera-tile__image,.monitor-root .camera-tile__canvas{object-fit:contain;width:100%;height:100%;display:block}.monitor-root .camera-tile__meta{font-size:9px;color:#91a186;padding:7px 10px;border-top:1px solid #e4eadf;white-space:normal;overflow-wrap:anywhere}.monitor-camera-stats{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;font-size:9px;color:#85957b;margin-top:10px}.monitor-camera-stats .fresh{color:#458758}.monitor-camera-stats .stale{color:#b18b54}.monitor-age{font-size:9px;color:#9ba891;margin:6px 0}.monitor-note{font-size:10px;line-height:1.8;color:#8e9f83;margin:14px 0 0}@media(max-width:640px){.monitor-cameras{grid-template-columns:1fr}.monitor-toolbar{align-items:flex-start}.monitor-connection{display:block;margin:7px 0 0}.monitor-episode{gap:10px}.monitor-root{padding:10px}.monitor-camera{margin-bottom:8px}}
+body.monitor-page {
+  color-scheme: light;
+  background: #fff;
+  color: #2b3f32;
+  font-family: Inter, "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  margin: 0;
+  min-width: 0;
+}
 
-.monitor-recording{margin-bottom:16px}.monitor-recording-hint{font-size:12px;line-height:1.7;color:#496342;margin:0 0 10px}.monitor-recording .monitor-episode{margin-bottom:8px}.monitor-recording .monitor-note{margin-top:0}
+body.monitor-page #root {
+  min-height: 0;
+}
+
+.monitor-root {
+  padding: 16px;
+  --border: #dfe7dc;
+  --panel: #f7faf6;
+  --panel-strong: #f2f6ef;
+  --text-muted: #6c7d67;
+  --text: #2b3f32;
+  --bg: #fff;
+  --accent: #2f7553;
+}
+
+.monitor-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.monitor-toolbar button {
+  background: #fff;
+  border: 1px solid #d5e0d1;
+  color: #385d44;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  border-radius: 8px;
+  padding: 7px 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.monitor-toolbar button:hover {
+  background: #f2f7f0;
+  border-color: #bfd0ba;
+}
+
+.monitor-status {
+  display: inline-block;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  background: #eaf4e7;
+  color: #2f6c48;
+  border-radius: 6px;
+}
+
+.monitor-status.recording {
+  background: #ffecea;
+  color: #b43629;
+}
+
+.monitor-connection {
+  font-size: 12px;
+  color: #6c7d67;
+  margin-left: 12px;
+}
+
+.monitor-episode {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  background: #f5f8f2;
+  border: 1px solid #e4ece0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 12px;
+  color: #62755b;
+  overflow-wrap: anywhere;
+}
+
+.monitor-episode strong {
+  font-weight: 600;
+  color: #3f6338;
+}
+
+.monitor-cameras {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.monitor-camera {
+  min-width: 0;
+}
+
+.monitor-root .camera-grid {
+  display: block !important;
+  gap: 0;
+  min-height: 0;
+}
+
+.monitor-root .camera-tile {
+  border: 1px solid #dce5d8;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f6f9f4;
+  box-shadow: 0 2px 8px rgba(34, 62, 43, 0.04);
+}
+
+.monitor-root .panel__header {
+  font-family: inherit;
+  background: #f4f7f1;
+  color: #34523b;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid #e2e9dc;
+  min-height: 0;
+  padding: 9px 12px;
+}
+
+.monitor-root .camera-tile__media {
+  height: auto;
+  aspect-ratio: 4 / 3;
+  background: #171e19;
+  min-height: 0;
+}
+
+.monitor-root .camera-tile__placeholder {
+  color: #a9b9a1;
+  font-size: 12.5px;
+}
+
+.monitor-root .camera-tile__image,
+.monitor-root .camera-tile__canvas {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.monitor-root .camera-tile__meta {
+  display: none;
+}
+
+.monitor-camera-stats {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: #687960;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.monitor-camera-stats .fresh {
+  color: #2f7d4d;
+  font-weight: 600;
+}
+
+.monitor-camera-stats .stale {
+  color: #a67732;
+  font-weight: 600;
+}
+
+.monitor-age {
+  font-size: 11.5px;
+  color: #7c8d74;
+  margin: 4px 0 0;
+}
+
+.monitor-note {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #708268;
+  margin: 14px 0 0;
+}
+
+.monitor-recording {
+  margin-bottom: 16px;
+}
+
+.monitor-recording-hint {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #466040;
+  margin: 0 0 10px;
+}
+
+.monitor-recording .monitor-episode {
+  margin-bottom: 8px;
+}
+
+.monitor-recording .monitor-note {
+  margin-top: 0;
+}
+
+@media (max-width: 640px) {
+  .monitor-cameras {
+    grid-template-columns: 1fr;
+  }
+  .monitor-toolbar {
+    align-items: flex-start;
+  }
+  .monitor-connection {
+    display: block;
+    margin: 6px 0 0;
+  }
+  .monitor-episode {
+    gap: 10px;
+  }
+  .monitor-root {
+    padding: 10px;
+  }
+  .monitor-camera {
+    margin-bottom: 8px;
+  }
+}

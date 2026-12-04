@@ -4,8 +4,9 @@ import { DebugPanel } from "./components/DebugPanel";
 import { InfoPanel } from "./components/InfoPanel";
 import { RobotStatePanel } from "./components/RobotStatePanel";
 import { SensorImuPanel } from "./components/SensorImuPanel";
-import { RecordingStatus } from "./components/RecordingStatus";
+import { CollectHud } from "./components/CollectHud";
 import { TactileHeatmapPanel } from "./components/TactileHeatmapPanel";
+import { TeleopStatusPanel } from "./components/TeleopStatusPanel";
 import { cameraLabel, resolveCameraNames, isPiperCameraSet, PIPER_PREVIEW_SIZE } from "./lib/camera-layout";
 import { actionForInput } from "./lib/controls";
 import {
@@ -679,34 +680,71 @@ export default function App({
   return (
     <div className="app-shell collect-workspace">
       <header className="collect-heading">
-        <h1>采集工作台</h1>
+        <div className="collect-brand">
+          <span className="collect-brand__mark" aria-hidden="true">r</span>
+          <h1>采集工作台</h1>
+        </div>
+        {threeViews && (
+          <div className="view-switch" role="group" aria-label="选择主画面">
+            {cameraData.map((camera) => (
+              <button
+                key={camera.name}
+                type="button"
+                aria-pressed={camera.name === mainCamera}
+                onClick={() => setSelectedCamera(camera.name)}
+              >
+                {cameraLabel(camera.name)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="collect-connections" aria-label="通道连接状态">
           <span data-connected={controlConnected}>{controlConnected ? "采集已连接" : "等待采集连接"}</span>
           <span data-connected={previewConnected}>{previewConnected ? "预览已连接" : "等待预览连接"}</span>
         </div>
       </header>
-      <RecordingStatus compact teleopStatus={teleopStatus} connected={controlConnected} episode={episodeStatus} lifecycle={latestEpisodeLifecycle}
-        keyboardHint={`手柄按控制组配置操作。电脑键盘：${runtimeConfig.episodeKeyBindings.triggerKey.toUpperCase()} 开始／结束／确认，${runtimeConfig.episodeKeyBindings.abortKey.toUpperCase()} 丢弃（与手柄键位不同）。`} />
+      <CollectHud
+        connected={controlConnected}
+        episode={episodeStatus}
+        lifecycle={latestEpisodeLifecycle}
+        teleopStatus={teleopStatus}
+        keyBindings={runtimeConfig.episodeKeyBindings}
+      />
 
       <main className="app-main">
         <section className={`camera-layout camera-layout--${wideLayout ? "wide" : "narrow"}`} aria-label="相机画面">
-          <div className="collect-camera-heading">
-            <h2>实时画面</h2>
-            {threeViews && <div className="view-switch" role="group" aria-label="选择主画面">
-              {cameraData.map(camera => (
-                <button key={camera.name} type="button" aria-pressed={camera.name === mainCamera}
-                  onClick={() => setSelectedCamera(camera.name)}>{cameraLabel(camera.name)}</button>
-              ))}
-            </div>}
-          </div>
-          <CameraGrid cameras={displayedCameras} studio onPreviewSizeChange={handlePreviewSizeChange} />
+          <CameraGrid
+            cameras={displayedCameras}
+            studio
+            recording={controlConnected && episodeStatus?.state === "recording"}
+            onSelect={setSelectedCamera}
+            onPreviewSizeChange={handlePreviewSizeChange}
+          />
         </section>
 
         <details className="collect-details">
-          <summary>设备明细与采集设置
-            {extraParamsStartBlocked || dataloopKeepBlocked ? <span> · 有待处理设置</span> : null}
+          <summary>
+            <span className="collect-details__title">
+              设备明细与采集设置
+              {extraParamsStartBlocked || dataloopKeepBlocked ? <span className="collect-details__warn"> · 有待处理设置</span> : null}
+            </span>
+            <span className="collect-details__hint">关节 · 传感器 · 详细状态 · 元数据</span>
           </summary>
           <div className="collect-details__body">
+            <section className="panel collect-ref-panel">
+              <header className="panel__header">详细控制状态与操作参考</header>
+              <div className="collect-ref-panel__body">
+                <TeleopStatusPanel groups={teleopStatus} connected={controlConnected} />
+                <p className="collect-ref-panel__keys">
+                  手柄按控制组配置操作；电脑键盘：{runtimeConfig.episodeKeyBindings.triggerKey.toUpperCase()} 开始／结束／确认，{runtimeConfig.episodeKeyBindings.abortKey.toUpperCase()} 丢弃，D 调试信息。
+                </p>
+                {latestEpisodeLifecycle?.type === "episode_stored" ? (
+                  <p className="collect-ref-panel__path">
+                    最近保存路径：<code>{latestEpisodeLifecycle.output_path}</code>
+                  </p>
+                ) : null}
+              </div>
+            </section>
             <section className="robot-panels">
               {robotEntries.length > 0 ? (
                 robotEntries.map((channel) => (

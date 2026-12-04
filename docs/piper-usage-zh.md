@@ -257,12 +257,20 @@ output/xrobot-piper-dual-v21/
 uv venv .venv-audit --python 3.11
 uv pip install --python .venv-audit/bin/python pyarrow
 .venv-audit/bin/python scripts/check_episode_alignment.py \
-  output/xrobot-piper-dual-v21 --episode 0
+  output/xrobot-piper-dual-v21-reindexed --episode 0
+
+# 采集完成并收到保存回执后，逐集检查当前数据集：
+.venv-audit/bin/python scripts/check_episode_alignment.py \
+  output/xrobot-piper-dual-v21-reindexed --all
 ```
 
-检查器需要系统 `ffprobe`，前面的 ffmpeg 包已包含它。检查输出的 `passed`、各流年龄、左右反馈时差及视频覆盖；非零退出码表示检查未通过。默认关节流年龄阈值 15 ms、双臂反馈时差阈值 10 ms、其他流年龄和视频覆盖容差 100 ms；这些是验收阈值，不能通过放宽阈值来代替修复。
+将路径替换成**本次实际保存回执中的数据集路径**。检查器需要系统 `ffprobe`，前面的 ffmpeg 包已包含它；`--all` 根据 `meta/episodes.jsonl` 逐集检查，某集文件缺失也会继续检查其他集。应在本次写入完成后使用，避免把正在保存的文件误判为缺失。
 
-检查器核对软件时间戳、落盘值与原始采样，不代表硬件同步曝光，也不验证物理 TCP 标定。三路视频与 Parquet 不应按帧号强行一一对应，应按时间戳读取。
+输出的 `technical_status` 分为 `passed`（已执行的技术检查通过）、`review`（存在需要复核的告警）和 `failed`（基础检查失败）；只有没有告警且基础检查通过时，顶层 `passed` 才是 `true`。`alignment_passed` 单独保留原来的基础对齐结果。批量输出包含各状态计数、各集详情和 `passed`；还会检查总集数与连续编号，记录在 `dataset_warnings`。有数据集告警或任一集需复核、失败时，退出码非零。
+
+检查器保留关节反馈年龄 15 ms、双臂反馈时差 10 ms、其他流年龄和视频覆盖 100 ms 的原有阈值。它还标记超过 1.5 个帧周期的视频间隔（30 Hz 时为 50 ms），检查视频与原始样本的停止边界，以及所有原始流的时间倒序。视频窗口有 1 ms 的容器时间量化容差；开始前为因果采样保留的原始样本只计数，不视为异常。缺少录制窗口元数据时会标记需复核。告警需要结合实际任务和日志判断，不能通过放宽阈值代替排查。
+
+检查器核对软件时间戳、落盘值与原始采样，技术检查通过不代表示范任务成功，也不代表硬件同步曝光或物理 TCP 标定通过。三路视频与 Parquet 不应按帧号强行一一对应，应按时间戳读取。
 
 备份或迁移数据时复制整个数据集目录，保留 meta、data、videos、raw；不要只复制一个 Parquet。
 

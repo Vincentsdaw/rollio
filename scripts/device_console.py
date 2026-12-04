@@ -192,7 +192,30 @@ class Console:
             self.inventory = inventory
             current = {self.fingerprint(row) for row in inventory["can"] if self.can_ready(row)}
             self.verified = {k: v for k, v in self.verified.items() if v["fingerprint"] in current}
-        self.log("检测完成。" + ("部分设备检测失败，请查看对应提示。" if inventory["errors"] else "请按实际安装位置核对设备。"))
+        missing = self._scan_missing(inventory)
+        if inventory["errors"]:
+            self.log("部分设备检测失败，请查看对应提示。")
+        elif missing:
+            self.log(f"扫描完成，缺少必要设备（{'、'.join(missing)}）。请检查连接后重试。")
+        else:
+            self.log("扫描完成：已检测到全部必要设备，请按实际安装位置核对。")
+
+    def _scan_missing(self, inventory):
+        try:
+            devices = self.devices()
+        except Exception:
+            return []
+        missing = []
+        can_ids = {row["id"] for row in inventory["can"]}
+        for role in ROLES[:2]:
+            if devices.get(role, {}).get("interface") not in can_ids:
+                missing.append(f"{LABELS[role]} CAN")
+        for role, kind in zip(ROLES[2:], ("realsense", "realsense", "video")):
+            if devices.get(role, {}).get("id") not in {row["id"] for row in inventory[kind]}:
+                missing.append(LABELS[role])
+        if not any(row["state"] == "device" for row in inventory["adb"]):
+            missing.append("VR 头显")
+        return missing
 
     def assert_idle(self, *, allow_preview=False):
         preview = self.processes.get("preview")

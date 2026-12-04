@@ -27,10 +27,80 @@ function options(element, rows, selected, label) {
   }
   element.value = selected;
 }
-function badge(id, value, good = false) { text(id, value); $(id).className = `badge ${good ? 'good' : ''}`; }
-function isCanReady(row) { return row && row.up && row.state === 'ERROR-ACTIVE' && row.bitrate === 1000000; }
+function badge(id, value, tone = false) {
+  text(id, value);
+  const suffix = tone === true ? 'good' : tone || '';
+  $(id).className = `badge ${suffix}`.trim();
+}
+function isCanReady(row) { return !!(row && row.up && row.state === 'ERROR-ACTIVE' && row.bitrate === 1000000); }
 function setError(id, message) { $(id).hidden = !message; text(id, message || ''); }
 function setStep(id, done) { $(id).classList.toggle('done', !!done); }
+function summarizeMissing(next, armsReady, cameraCount, vrReady) {
+  const inventory = next.inventory;
+  const missing = [];
+  let armsFound = 0;
+  let armsCanUp = 0;
+  roles.slice(0, 2).forEach((role, idx) => {
+    const label = idx === 0 ? '左机械臂 CAN' : '右机械臂 CAN';
+    const row = inventory.can.find(item => item.id === $(role).value);
+    if (row) {
+      armsFound += 1;
+      if (isCanReady(row)) armsCanUp += 1;
+    } else {
+      missing.push(label);
+    }
+  });
+  const camLabels = ['左腕相机', '右腕相机', '第三视角'];
+  roles.slice(2).forEach((role, idx) => {
+    const kind = $(role).dataset.binding;
+    if (!inventory[kind].some(item => item.id === $(role).value)) missing.push(camLabels[idx]);
+  });
+  const vrAuthorized = inventory.adb.some(row => row.state === 'device');
+  const vrUnauthorized = !vrAuthorized && inventory.adb.some(row => row.state === 'unauthorized');
+  if (!vrAuthorized) missing.push(vrUnauthorized ? 'VR 头显（待在头显中授权）' : 'VR 头显');
+  const scanErrors = Object.values(inventory.errors || {}).filter(Boolean);
+  return { missing, scanErrors, armsFound, armsCanUp, armsReady, cameraCount, vrReady, vrAuthorized, vrUnauthorized };
+}
+function renderChips(summary, scanned) {
+  const container = $('overview-chips');
+  if (!container) return;
+  const items = !scanned
+    ? [
+        { label: '机械臂 CAN', value: '待检测', status: 'idle' },
+        { label: '三路相机', value: '待检测', status: 'idle' },
+        { label: 'VR 头显', value: '待检测', status: 'idle' },
+      ]
+    : [
+        {
+          label: '机械臂 CAN',
+          value: summary.armsReady ? '2 / 2 已确认' : `${summary.armsFound} / 2 已发现`,
+          status: summary.armsReady ? 'good' : summary.armsFound === 2 ? 'info' : 'warn',
+        },
+        {
+          label: '三路相机',
+          value: `${summary.cameraCount} / 3 已发现`,
+          status: summary.cameraCount === 3 ? 'good' : 'warn',
+        },
+        {
+          label: 'VR 头显',
+          value: summary.vrReady ? '已连接' : summary.vrAuthorized ? '已授权·待启动' : summary.vrUnauthorized ? '待头显授权' : '未接入',
+          status: summary.vrReady ? 'good' : summary.vrAuthorized ? 'info' : 'warn',
+        },
+      ];
+  container.replaceChildren(...items.map(item => {
+    const chip = document.createElement('span');
+    chip.className = 'overview-chip';
+    chip.dataset.status = item.status;
+    const dot = document.createElement('i');
+    dot.className = 'chip-dot';
+    const label = document.createElement('span');
+    label.textContent = `${item.label} `;
+    const strong = document.createElement('strong');
+    strong.textContent = item.value;
+    chip.append(dot, label, strong);
+    return chip;
+  }));
+}
 function refreshControls() {
   const busy = pending || state?.job?.status === 'running';
   const running = state?.processes?.collect?.running;
@@ -135,7 +205,8 @@ function render(next) {
     text(`${role}-status`, !inventory.scanned_at ? '等待检测 · 已载入上次接口' : !row ? '未检测到接口 · 请检查 USB-CAN 连接' : checked ? '✓ CAN 就绪 · 本次报告完整' : good ? 'CAN 就绪 · 等待查询机械臂报告' : `待启用 · ${row.state} · ${row.bitrate ? row.bitrate / 1000 + ' kbit/s' : '未配置速率'}`);
     $(`${role}-status`).title = row?.port || '';
     $(`${role}-status`).className = `device-detail ${checked ? 'good' : 'warn'}`;
-    $(`${role}-dot`).classList.toggle('good', checked);
+    $(`${role}-dot`).classList.toggle('good', !!checked);
+    $(`${role}-dot`).classList.toggle('warn', Boolean(inventory.scanned_at && !checked));
   });
   const handLabels = {left_controller: '左手柄', right_controller: '右手柄'};
   const armLabels = {piper_left: '逻辑左臂', piper_right: '逻辑右臂'};
@@ -149,9 +220,10 @@ function render(next) {
     $(`${role}-status`).className = `device-detail ${found ? 'good' : 'warn'}`;
   });
   const vrReady = next.vr_serial && next.vr_port && inventory.adb.some(row => row.id === next.vr_serial && row.state === 'device');
-  badge('arms-badge', armsReady ? '报告已确认' : inventory.scanned_at ? '待检查' : '待检测', armsReady);
-  badge('cameras-badge', inventory.scanned_at ? `${cameraCount} / 3 已发现` : '待检测', cameraCount === 3);
-  badge('vr-badge', vrReady ? '端口已监听' : '待连接', vrReady);
+  const summary = summarizeMissing(next, armsReady, cameraCount, vrReady);
+  badge('arms-badge', armsReady ? '报告已确认' : inventory.scanned_at ? (summary.armsFound < 2 ? `缺少 ${2 - summary.armsFound} 路` : '待检查') : '待检测', armsReady ? 'good' : inventory.scanned_at && summary.armsFound < 2 ? 'warn' : false);
+  badge('cameras-badge', inventory.scanned_at ? `${cameraCount} / 3 已发现` : '待检测', cameraCount === 3 ? 'good' : inventory.scanned_at ? 'warn' : false);
+  badge('vr-badge', vrReady ? '端口已监听' : inventory.scanned_at ? (summary.vrAuthorized ? '待连接' : summary.vrUnauthorized ? '待授权' : '未接入') : '待连接', vrReady ? 'good' : inventory.scanned_at && !summary.vrAuthorized ? 'warn' : false);
   text('vr-status', vrReady ? '已为所选头显建立转发，服务端口已监听；请在头显中打开遥操作应用。' : '使用 USB 连接头显，并在头显中允许 USB 调试。');
   setError('can-error', inventory.errors.can);
   setError('camera-error', [inventory.errors.realsense, inventory.errors.video].filter(Boolean).join('；'));
@@ -159,13 +231,51 @@ function render(next) {
   text('scan-time', inventory.scanned_at ? `上次检测 ${inventory.scanned_at}` : '尚未检测');
   text('device-count', `${inventory.can.length + inventory.realsense.length + inventory.video.length + inventory.adb.length} 个接口 / 设备`);
   const running = next.processes.collect?.running;
-  text('overview-title', running ? '采集进程正在运行' : inventory.scanned_at ? '设备检测完成，继续完成接入检查' : '等待设备检测');
-  text('overview-detail', running ? '录制和保存状态请查看采集工作台；停止后请确认两臂静止。' : inventory.scanned_at ? '按照右侧进度完成检查，设备缺失和连接问题会显示在对应区域。' : '接好设备电源与数据线，然后点击检测按钮。');
+  const overview = $('overview');
+  if (running) {
+    if (overview) overview.dataset.state = 'running';
+    text('overview-title', '采集进程正在运行');
+    text('overview-detail', '录制和保存状态请查看顶部状态栏或采集工作台；停止后请确认两臂静止。');
+  } else if (!inventory.scanned_at) {
+    if (overview) overview.dataset.state = 'idle';
+    text('overview-title', '等待设备检测');
+    text('overview-detail', '接好机械臂 USB-CAN、三路相机与 VR 头显后，点击右上角「检测所有设备」。');
+  } else if (summary.missing.length > 0 || summary.scanErrors.length > 0) {
+    if (overview) overview.dataset.state = 'missing';
+    const noneFound = summary.armsFound === 0 && cameraCount === 0 && !summary.vrAuthorized && !summary.vrUnauthorized;
+    text('overview-title', noneFound ? '已扫描 · 未检测到任何必要设备' : '已扫描 · 缺少必要设备');
+    const detailParts = [];
+    if (summary.missing.length > 0) detailParts.push(`未检测到：${summary.missing.join('、')}`);
+    if (summary.scanErrors.length > 0) detailParts.push(`检测报错：${summary.scanErrors.join('；')}`);
+    detailParts.push('请检查电源、USB-CAN 或数据线后重新检测。');
+    text('overview-detail', detailParts.join('。'));
+  } else if (!armsReady || !vrReady) {
+    if (overview) overview.dataset.state = 'partial';
+    text('overview-title', '必要设备已全部发现 · 请完成连接与检查');
+    const todo = [];
+    if (!armsReady) todo.push(summary.armsCanUp < 2 ? '启用 CAN 接口并查询两臂报告' : '查询两臂报告');
+    if (!vrReady) todo.push('连接 VR 服务');
+    text('overview-detail', `下一步：${todo.join('，然后')}。`);
+  } else {
+    if (overview) overview.dataset.state = 'ready';
+    text('overview-title', '所有必要设备已就绪');
+    text('overview-detail', '机械臂报告完整、三路相机与 VR 均已就绪，可在右侧确认现场安全后启动采集服务。');
+  }
+  renderChips(summary, !!inventory.scanned_at);
   const job = next.job;
   $('job-banner').hidden = !job;
   if (job) {
-    $('job-banner').className = `alert ${job.status === 'failed' ? 'error' : ''}`;
-    text('job-banner', job.status === 'running' ? `正在${actionNames[job.action]}……请稍候。` : job.status === 'failed' ? job.error : `${actionNames[job.action]}完成。`);
+    const scanWarn = job.action === 'scan' && job.status === 'done' && (summary.missing.length > 0 || summary.scanErrors.length > 0);
+    $('job-banner').className = `alert ${job.status === 'failed' ? 'error' : scanWarn ? 'warn' : ''}`.trim();
+    text('job-banner', job.status === 'running'
+      ? `正在${actionNames[job.action]}……请稍候。`
+      : job.status === 'failed'
+        ? job.error
+        : scanWarn
+          ? `扫描已结束，但缺少必要设备（${summary.missing.join('、') || '存在检测报错'}）。请接入设备后重新检测。`
+          : job.action === 'scan'
+            ? '扫描完成：已检测到全部 2 路机械臂 CAN、3 路相机与 VR 头显。'
+            : `${actionNames[job.action]}完成。`);
   }
   text('config-path', next.config);
   text('output', next.output);
@@ -183,11 +293,12 @@ function render(next) {
   iframe.hidden = !mode;
   $('preview-empty').hidden = !!mode;
   const failedPreview = !mode && next.processes.preview?.exit_code != null && next.processes.preview.exit_code !== 0;
+  $('preview-empty').dataset.error = String(failedPreview);
   $('preview-empty').querySelector('strong').textContent = failedPreview ? '相机预览启动失败' : '相机画面将在这里显示';
   $('preview-empty').querySelector('p').textContent = failedPreview
     ? next.processes.preview.error || next.processes.preview.tail || '请展开运行日志查看失败原因。'
     : '检测设备并核对相机位置后，即可开启预览。正式采集启动后，无需再次打开相机。';
-  badge('preview-mode', running ? '采集预览' : previewing ? '独立预览 · 不录制' : '未启动', !!mode);
+  badge('preview-mode', running ? '采集预览' : previewing ? '独立预览 · 不录制' : '未启动', running || previewing ? 'good' : false);
   document.querySelector('[data-action="start_preview"]').hidden = !!running || !!previewing;
   document.querySelector('[data-action="stop_preview"]').hidden = !previewing;
   const session = running ? next.processes.collect.log : null;
@@ -199,7 +310,7 @@ function render(next) {
     : '无法从当前配置确定手柄按键，请核对控制组配置和操作文档。');
   text('collect-state', running ? '采集进程运行中。请打开工作台确认实时画面与设备状态。' : next.processes.collect ? `采集已退出，退出码 ${next.processes.collect.exit_code}。请查看运行日志。` : '尚未启动采集');
   if (running) $('launch-confirm').checked = false;
-  setStep('step-scan', inventory.scanned_at);
+  setStep('step-scan', inventory.scanned_at && summary.missing.length === 0 && summary.scanErrors.length === 0);
   setStep('step-arms', armsReady && !dirty());
   setStep('step-vr', vrReady);
   setStep('step-launch', running);
