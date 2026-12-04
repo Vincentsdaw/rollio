@@ -291,3 +291,43 @@ test('arm mode feedback and permission are visible and cannot remain ready after
   assert.equal($('teleop-status').querySelector('section').dataset.ready,'false');
   dom.window.close();
 });
+
+test('scan with missing hardware warns clearly instead of claiming plain success', async () => {
+  const state = fixture();
+  state.inventory.scanned_at = '11:52:10';
+  state.job = { action: 'scan', status: 'done' };
+  const { dom, $ } = await mount(state);
+  assert.equal($('overview').dataset.state, 'missing');
+  assert.match($('overview-title').textContent, /未检测到任何必要设备/);
+  assert.match($('overview-detail').textContent, /左机械臂 CAN.*右机械臂 CAN.*左腕相机.*VR 头显/);
+  assert.equal($('job-banner').className, 'alert warn');
+  assert.match($('job-banner').textContent, /缺少必要设备/);
+  assert.match($('overview-chips').textContent, /0 \/ 2 已发现/);
+  assert.match($('overview-chips').textContent, /0 \/ 3 已发现/);
+  assert.equal($('piper_left-dot').classList.contains('good'), false);
+  assert.equal($('piper_left-dot').classList.contains('warn'), true);
+  assert.equal($('step-scan').classList.contains('done'), false);
+  dom.window.close();
+});
+
+test('scan with all hardware present transitions through partial to ready', async () => {
+  const state = fixture();
+  readyInventory(state);
+  state.job = { action: 'scan', status: 'done' };
+  const { dom, $ } = await mount(state);
+  assert.equal($('overview').dataset.state, 'partial');
+  assert.match($('overview-title').textContent, /必要设备已全部发现/);
+  assert.equal($('job-banner').className, 'alert');
+  assert.match($('job-banner').textContent, /已检测到全部/);
+  assert.equal($('step-scan').classList.contains('done'), true);
+
+  state.verified = { piper_left: true, piper_right: true };
+  state.vr_serial = 'headset';
+  state.vr_port = true;
+  await dom.window.eval('poll()');
+  assert.equal($('overview').dataset.state, 'ready');
+  assert.match($('overview-title').textContent, /所有必要设备已就绪/);
+  assert.match($('overview-chips').textContent, /2 \/ 2 已确认/);
+  assert.match($('overview-chips').textContent, /已连接/);
+  dom.window.close();
+});

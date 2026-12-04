@@ -37,3 +37,73 @@ export function teleopSummary(groups: TeleopStatusMessage[], connected: boolean,
   });
 }
 export type TeleopSummary = ReturnType<typeof teleopSummary>;
+
+/** Plain-language mode names for the compact collection HUD. */
+const PLAIN_MODES: Record<string, string> = {
+  disabled: "未使能", enabled: "已使能", "free-drive": "自由拖动",
+  "command-following": "跟随中", identifying: "辨识中", park: "回零中",
+};
+const PLAIN_BLOCKERS: Record<string, string> = {
+  member_feedback_missing: "设备反馈超时", awaiting_member_reports: "等待设备反馈",
+  mode_switch_in_progress: "模式切换中", not_command_following: "机械臂未进入跟随",
+  controller_or_route_unhealthy: "手柄或遥操链路未就绪", disabled_settling: "失能稳定中",
+};
+
+export type ReadinessLevel = "ready" | "blocked" | "switching" | "stale" | "unknown";
+export interface SideReadiness { side: string; ok: boolean; text: string }
+export interface TeleopReadiness {
+  level: ReadinessLevel;
+  /** Short headline, e.g. "可以录制" / "未就绪 · 机械臂未进入跟随". */
+  label: string;
+  /** One chip per physical side (arm + gripper merged). */
+  sides: SideReadiness[];
+  /** True when the mode key is currently able to toggle following. */
+  canToggle: boolean;
+}
+
+function sideOf(id: string): {side: string; part: string} {
+  const [prefix, part = ""] = id.split("/");
+  const side = /left/i.test(prefix) ? "左侧" : /right/i.test(prefix) ? "右侧" : prefix;
+  const partLabel = /gripper/i.test(part) ? "夹爪" : /arm/i.test(part) ? "臂" : part;
+  return {side, part: partLabel};
+}
+
+export function teleopReadiness(groups: TeleopStatusMessage[], connected: boolean, now: number): TeleopReadiness {
+  if (!connected || groups.length === 0) {
+    return {level: "unknown", label: "机械臂状态未知", sides: [], canToggle: false};
+  }
+  const bySide = new Map<string, {part: string; mode: string | null; stale: boolean}[]>();
+  let stale = false, switching = false, allReady = true, canToggle = false;
+  const blockers: string[] = [];
+  for (const group of groups) {
+    const age = now - group.timestamp_us / 1000;
+    const groupStale = age > 1500 || age < -1000;
+    stale ||= groupStale;
+    switching ||= group.phase === "switching";
+    canToggle ||= group.can_toggle && !groupStale;
+    const ready = !groupStale && group.phase === "stable" && group.following_permitted
+      && group.members.every(member => member.mode === "command-following");
+    allReady &&= ready;
+    if (!ready && !groupStale) blockers.push(...group.blockers);
+    for (const member of group.members) {
+      const {side, part} = sideOf(member.id);
+      const list = bySide.get(side) ?? [];
+      list.push({part, mode: member.mode, stale: groupStale});
+      bySide.set(side, list);
+    }
+  }
+  const sides = [...bySide.entries()].map(([side, members]) => {
+    if (members.some(member => member.stale)) return {side, ok: false, text: "反馈超时"};
+    const modes = [...new Set(members.map(member => member.mode))];
+    const ok = modes.length === 1 && modes[0] === "command-following";
+    const text = modes.length === 1
+      ? PLAIN_MODES[modes[0] ?? ""] ?? "等待反馈"
+      : members.map(member => `${member.part}${PLAIN_MODES[member.mode ?? ""] ?? "等待反馈"}`).join(" · ");
+    return {side, ok, text};
+  });
+  if (stale) return {level: "stale", label: "机械臂状态超时", sides, canToggle};
+  if (allReady) return {level: "ready", label: "可以录制", sides, canToggle};
+  if (switching) return {level: "switching", label: "模式切换中", sides, canToggle};
+  const reason = blockers.map(item => PLAIN_BLOCKERS[item] ?? item)[0] ?? "等待跟随许可";
+  return {level: "blocked", label: `未就绪 · ${reason}`, sides, canToggle};
+}

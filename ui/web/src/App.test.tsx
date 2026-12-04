@@ -41,12 +41,12 @@ describe("App", () => {
       previewSocketOptions={{websocketFactory: preview.factory}} />);
     act(() => {control.sockets[0].open(); control.sockets[0].emitMessage(JSON.stringify({type:'episode_status',state:'recording',elapsed_ms:4200,episode_count:1})); vi.advanceTimersByTime(20);});
     expect(screen.getByLabelText('录制状态与保存结果').textContent).toContain('正在录制');
-    expect(screen.getByText('4.2 s')).toBeTruthy();
+    expect(screen.getByText('00:04.2')).toBeTruthy();
     act(() => {control.sockets[0].emitMessage(JSON.stringify({type:'episode_status',state:'pending',elapsed_ms:4200,episode_count:1})); vi.advanceTimersByTime(20);});
     expect(screen.getByText('待确认保存')).toBeTruthy();
   });
 
-  it("features the selected camera and keeps joint details collapsed", async () => {
+  it("features the selected camera, allows promoting secondary tiles, and keeps joint details collapsed", async () => {
     vi.useFakeTimers();
     const control = createFakeWebSocketFactory();
     const preview = createFakeWebSocketFactory();
@@ -54,6 +54,27 @@ describe("App", () => {
       controlSocketOptions={{ websocketFactory: control.factory }}
       previewSocketOptions={{ websocketFactory: preview.factory }} />);
     await act(async () => {
+      control.sockets[0].open();
+      control.sockets[0].emitMessage(JSON.stringify({
+        type: "episode_status", state: "recording", elapsed_ms: 1500, episode_count: 2,
+      }));
+      control.sockets[0].emitMessage(JSON.stringify({
+        type: "teleop_status",
+        group_id: "piper_dual",
+        timestamp_us: Date.now() * 1000,
+        phase: "stable",
+        target_mode: "command-following",
+        members: [
+          { id: "piper_left/arm", mode: "command-following" },
+          { id: "piper_left/gripper", mode: "command-following" },
+          { id: "piper_right/arm", mode: "command-following" },
+          { id: "piper_right/gripper", mode: "command-following" },
+        ],
+        following_permitted: true,
+        can_toggle: true,
+        toggle_disabled_following: true,
+        blockers: [],
+      }));
       preview.sockets[0].open();
       preview.sockets[0].emitMessage(JSON.stringify({
         type: "stream_info", cameras: ["wrist_left/color", "third_person/color", "wrist_right/color"].map(name => ({ name })),
@@ -63,10 +84,21 @@ describe("App", () => {
     });
     const tiles = () => [...container.querySelectorAll(".camera-grid--featured .panel__header")].map(tile => tile.textContent);
     expect(tiles()).toEqual(["第三视角", "左腕相机", "右腕相机"]);
+    expect(container.querySelector(".camera-tile__rec")?.textContent).toBe("REC");
+
+    const hudText = screen.getByLabelText("录制状态与保存结果").textContent ?? "";
+    expect(hudText).toContain("可以录制");
+    expect(hudText).not.toContain("CommandFollowing");
+
     const rightWrist = screen.getByRole("button", {name: "右腕相机"});
     fireEvent.click(rightWrist);
     expect(rightWrist.getAttribute("aria-pressed")).toBe("true");
     expect(tiles()).toEqual(["右腕相机", "左腕相机", "第三视角"]);
+
+    // Clicking a secondary camera tile directly promotes it to the main view.
+    fireEvent.click(screen.getByRole("button", { name: "将左腕相机设为主画面" }));
+    expect(tiles()).toEqual(["左腕相机", "第三视角", "右腕相机"]);
+
     const details = container.querySelector(".robot-panels")?.closest("details");
     expect(details?.open).toBe(false);
     fireEvent.click(screen.getByText("设备明细与采集设置", {exact: false}));
