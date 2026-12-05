@@ -22,6 +22,13 @@ async function mount(state = fixture()) {
     if (url === '/api/action') {
       const payload = JSON.parse(options.body);
       if (payload.action === 'save') { state.bindings = payload.bindings; state.revision = 'version-2'; }
+      if (payload.action === 'save_collection_task') {
+        if (payload.selection && payload.selection !== payload.name) delete state.collection.tasks[payload.selection];
+        state.collection.tasks[payload.name] = payload.output_path;
+        state.collection.active = payload.name;
+        state.output = payload.output_path;
+        state.revision += '-task';
+      }
       state.job = {action:payload.action,status:'done'};
       return {ok:true,json: async () => ({accepted:true})};
     }
@@ -99,6 +106,38 @@ test('running collection shows graceful stop and locks bindings', async () => {
   assert.equal($('piper_left').disabled,true);
   assert.equal(dom.window.document.querySelector('[data-action="stop_collect"]').hidden,false);
   assert.equal(dom.window.document.querySelector('[data-action="inspect"]').disabled,true);
+  dom.window.close();
+});
+test('saving named tasks changes the destination and allows switching back', async () => {
+  const state = fixture();
+  state.collection = { editable: true, active: '当前采集', tasks: { 当前采集: './output' } };
+  const { dom, $, calls } = await mount(state);
+  const change = () => $('task-select').dispatchEvent(new dom.window.Event('change'));
+  $('task-select').value = '';
+  change();
+  $('task-name').value = '桌面整理';
+  $('task-output').value = './output/桌面整理';
+  $('task-output').dispatchEvent(new dom.window.Event('input'));
+  $('launch-confirm').checked = true;
+  dom.window.eval('refreshControls()');
+  assert.equal(dom.window.document.querySelector('[data-action="start_collect"]').disabled, true);
+  await dom.window.eval('poll()');
+  assert.equal($('task-output').value, './output/桌面整理');
+  await dom.window.eval('perform("save_collection_task")');
+  assert.equal($('active-task').textContent, '桌面整理');
+  assert.equal($('output').textContent, './output/桌面整理');
+  assert.equal($('task-save').disabled, true);
+  $('task-select').value = '当前采集';
+  change();
+  await dom.window.eval('perform("save_collection_task")');
+  assert.equal($('output').textContent, './output');
+  const actions = calls.filter(call => call.url === '/api/action').map(call => JSON.parse(call.options.body));
+  assert.equal(actions[0].revision, 'version-1');
+  assert.equal(actions[1].selection, '当前采集');
+  assert.equal(actions[1].revision, 'version-1-task');
+  state.processes.collect = {running: true, exit_code: null, log: '/tmp/log', tail: ''};
+  await dom.window.eval('poll()');
+  assert.ok(['task-select', 'task-name', 'task-output', 'task-save'].every(id => $(id).disabled));
   dom.window.close();
 });
 test('external config edits preserve drafts and allow explicit reload', async () => {

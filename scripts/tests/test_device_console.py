@@ -196,6 +196,52 @@ class ConsoleTests(unittest.TestCase):
             self.console.start_collect({'confirmed': True})
         self.console.launch.assert_called_once_with('collect', [ROOT / 'target/debug/rollio', 'collect', '--config', self.path])
 
+    def test_collection_tasks_alternate_destinations_without_requerying_arms(self):
+        self.prepare_ready()
+        original = self.console.snapshot()
+        new_output = str(self.path.parent / '桌面整理 #1')
+        self.console.save_collection_task({'revision': original['revision'], 'selection': '',
+                                           'name': '桌面整理', 'output_path': new_output})
+        selected = self.console.snapshot()
+        self.assertEqual(selected['output'], new_output)
+        self.assertEqual(selected['collection']['active'], '桌面整理')
+        self.assertEqual(selected['bindings'], original['bindings'])
+        self.assertTrue(all(selected['verified'].values()))
+        self.assertFalse(Path(new_output).exists())
+        reloaded = Console(self.path)
+        self.assertEqual(reloaded.snapshot()['collection'], selected['collection'])
+        self.console.save_collection_task({'revision': selected['revision'], 'selection': '当前采集',
+                                           'name': '原任务', 'output_path': original['output']})
+        self.assertEqual(self.console.snapshot()['collection']['active'], '原任务')
+        self.assertEqual(self.console.snapshot()['output'], original['output'])
+        self.assertTrue(all(self.console.snapshot()['verified'].values()))
+        self.assertEqual(self.console.snapshot()['collection']['tasks']['桌面整理'], new_output)
+
+    def test_collection_tasks_reject_stale_revision_and_shared_directory(self):
+        snapshot = self.console.snapshot()
+        attempted_output = str((ROOT / snapshot['output']).resolve())
+        request = {'selection': '', 'name': '桌面整理', 'output_path': attempted_output}
+        with self.assertRaisesRegex(ValueError, '配置已被其他程序修改'):
+            self.console.save_collection_task({**request, 'revision': 'old'})
+        with self.assertRaisesRegex(ValueError, '此目录已用于'):
+            self.console.save_collection_task({**request, 'revision': snapshot['revision']})
+        self.assertEqual(self.path.read_text(), self.template)
+
+    def test_incompatible_task_destination_blocks_collect_before_launch(self):
+        self.prepare_ready()
+        self.console.launch = Mock()
+
+        def run_check(args, **_):
+            if '--check-resume' in args:
+                raise ValueError('dataset was recorded with a different project config')
+            return 'UsbFfs tcp:63901 tcp:63901'
+
+        self.runner.side_effect = run_check
+        with patch('configure_piper_host.missing_runtime', return_value=[]):
+            with self.assertRaisesRegex(ValueError, '所选目录中的数据集配置'):
+                self.console.start_collect({'confirmed': True})
+        self.console.launch.assert_not_called()
+
     def test_job_mutex_and_unknown_commands(self):
         self.console.job = {'action': 'scan', 'status': 'running'}
         with self.assertRaises(ValueError):

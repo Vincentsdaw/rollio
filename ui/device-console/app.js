@@ -9,13 +9,40 @@ let lastEventKey = '';
 let connectionLost = true;
 let pollSequence = 0;
 let submittedSave = null;
+let submittedTask = null;
+let savedTask = null;
 let recordingSession = null;
 let recordingUpdate = null;
-const actionNames = { scan: '检测设备', save: '保存对应关系', activate_can: '启用 CAN 接口', inspect: '查询机械臂报告', connect_vr: '连接 VR 服务', preflight: '检查接入条件', start_collect: '启动采集', stop_collect: '停止采集', stop_vr: '停止 VR 服务', viewer: '打开相机识别窗口', start_preview: '开启相机预览', stop_preview: '停止独立预览' };
+const actionNames = { scan: '检测设备', save: '保存对应关系', save_collection_task: '保存采集任务', activate_can: '启用 CAN 接口', inspect: '查询机械臂报告', connect_vr: '连接 VR 服务', preflight: '检查接入条件', start_collect: '启动采集', stop_collect: '停止采集', stop_vr: '停止 VR 服务', viewer: '打开相机识别窗口', start_preview: '开启相机预览', stop_preview: '停止独立预览' };
 
 function text(id, value) { $(id).textContent = value; }
 function bindings() { return Object.fromEntries(roles.map(role => [role, $(role).value])); }
 function dirty() { return savedBindings && roles.some(role => $(role).value !== savedBindings[role]); }
+function taskDraft() {
+  const selection = $('task-select').value;
+  return { selection, name: $('task-name').value.trim(), output_path: $('task-output').value.trim() };
+}
+function taskDirty() {
+  const draft = taskDraft();
+  return !!savedTask && (draft.name !== savedTask.name || draft.output_path !== savedTask.output_path
+    || draft.selection !== savedTask.name);
+}
+function selectTask(name) {
+  const output = Object.entries(state.collection.tasks).find(([task]) => task === name)?.[1];
+  $('task-select').value = name;
+  $('task-name').value = name;
+  $('task-output').value = output || '';
+}
+function loadTaskEditor(next) {
+  savedTask = next.collection?.editable ? { name: next.collection.active, output_path: next.output } : null;
+  $('task-editor').hidden = !savedTask;
+  if (!savedTask) return;
+  $('task-select').replaceChildren(...[
+    ...Object.keys(next.collection.tasks).map(name => new Option(name, name)),
+    new Option('新建任务…', ''),
+  ]);
+  selectTask(savedTask.name);
+}
 function options(element, rows, selected, label) {
   const entries = [{ value: '', label: '请选择设备' }];
   if (selected && !rows.some(row => row.id === selected)) entries.push({ value: selected, label: `${selected} · 未检测到` });
@@ -106,6 +133,9 @@ function refreshControls() {
   const running = state?.processes?.collect?.running;
   const previewing = state?.processes?.preview?.running;
   const configChanged = state && loadedRevision && state.revision !== loadedRevision;
+  const changingTask = taskDirty();
+  const draftTask = taskDraft();
+  const taskLocked = connectionLost || busy || !!running || !!configChanged;
   document.querySelectorAll('button[data-action]').forEach(button => {
     const action = button.dataset.action;
     button.disabled = connectionLost || busy || (configChanged && !['scan', 'stop_collect', 'stop_vr', 'stop_preview'].includes(action)) || (button.hasAttribute('data-clean') && !!dirty()) || (!!button.dataset.confirm && !$(button.dataset.confirm).checked)
@@ -115,9 +145,15 @@ function refreshControls() {
       || (action === 'start_preview' && !state?.inventory?.scanned_at)
       || (action === 'stop_vr' && !state?.processes?.vr?.running)
       || (action === 'connect_vr' && !state?.inventory?.adb?.some(row => row.id === $('vr-device').value && row.state === 'device'))
+      || (action === 'save_collection_task' && (!savedTask || !changingTask || !draftTask.name || !draftTask.output_path || !!dirty()))
+      || (action === 'start_collect' && changingTask)
       || (action === 'save' && (!dirty() || !state?.inventory?.scanned_at || roles.some(role => !$(role).value)));
   });
   document.querySelectorAll('select').forEach(select => { select.disabled = connectionLost || busy || running || (previewing && select.hasAttribute('data-binding')); });
+  for (const id of ['task-select', 'task-name', 'task-output', 'task-cancel']) $(id).disabled = taskLocked;
+  $('task-cancel').hidden = !changingTask;
+  text('task-hint', running ? '停止采集服务后可切换任务。'
+    : changingTask ? '保存并使用后，下次采集会写入所选目录。' : '');
   $('reload-config').hidden = !configChanged;
   $('reload-config').disabled = connectionLost || busy;
   $('preview-edit-hint').hidden = !previewing;
@@ -172,22 +208,29 @@ function renderRecording() {
 }
 function render(next) {
   const hadDraft = !!dirty();
+  const hadTaskDraft = taskDirty();
   state = next;
   const initial = loadedRevision === null;
   const saveFinished = submittedSave && next.job?.action === 'save' && next.job?.status === 'done'
     && roles.every(role => next.bindings[role] === submittedSave[role]);
+  const taskSaveFinished = submittedTask && next.job?.action === 'save_collection_task' && next.job?.status === 'done'
+    && next.collection?.active === submittedTask.name && next.output === submittedTask.output_path;
   const externalUpdate = !initial && loadedRevision !== next.revision;
-  const adoptConfig = initial || saveFinished || (externalUpdate && !hadDraft && !submittedSave);
+  const adoptConfig = initial || saveFinished || taskSaveFinished
+    || (externalUpdate && !hadDraft && !hadTaskDraft && !submittedSave && !submittedTask);
   if (adoptConfig) {
     loadedRevision = next.revision;
     savedBindings = {...next.bindings};
     if (saveFinished) submittedSave = null;
+    if (taskSaveFinished) submittedTask = null;
+    if (!hadTaskDraft || taskSaveFinished || initial) loadTaskEditor(next);
     if (externalUpdate) {
-      $('arms-confirm').checked = false;
+      if (!taskSaveFinished) $('arms-confirm').checked = false;
       $('launch-confirm').checked = false;
     }
   }
   if (next.job?.action === 'save' && next.job?.status === 'failed') submittedSave = null;
+  if (next.job?.action === 'save_collection_task' && next.job?.status === 'failed') submittedTask = null;
   const inventory = next.inventory;
   setError('config-conflict', loadedRevision !== next.revision
     ? '配置已被其他程序修改。已保留你尚未保存的选择；请点击“载入已保存配置”重新核对。' : null);
@@ -278,6 +321,7 @@ function render(next) {
             : `${actionNames[job.action]}完成。`);
   }
   text('config-path', next.config);
+  text('active-task', next.collection?.active || '未命名');
   text('output', next.output);
   $('collect-link').href = next.collect_url;
   $('collect-link').hidden = !running;
@@ -365,6 +409,10 @@ async function perform(action) {
       submittedSave = bindings();
       Object.assign(payload, { bindings: submittedSave, revision: loadedRevision });
     }
+    if (action === 'save_collection_task') {
+      submittedTask = taskDraft();
+      Object.assign(payload, submittedTask);
+    }
     if (['activate_can', 'inspect'].includes(action)) payload.confirmed = $('arms-confirm').checked;
     if (action === 'start_collect') payload.confirmed = $('launch-confirm').checked;
     if (action === 'connect_vr') payload.serial = $('vr-device').value;
@@ -373,6 +421,7 @@ async function perform(action) {
     await poll();
   } catch (error) {
     submittedSave = null;
+    submittedTask = null;
     setError('action-error', error.message);
   } finally {
     pending = false;
@@ -383,16 +432,24 @@ $('reload-config').addEventListener('click', () => {
   if (!state || pending || state.job?.status === 'running') return;
   loadedRevision = null;
   submittedSave = null;
+  submittedTask = null;
   $('arms-confirm').checked = false;
   $('launch-confirm').checked = false;
   render(state);
 });
+$('task-select').addEventListener('change', () => selectTask($('task-select').value));
+$('task-cancel').addEventListener('click', () => {
+  selectTask(savedTask.name);
+  refreshControls();
+});
+for (const id of ['task-name', 'task-output']) $(id).addEventListener('input', refreshControls);
 document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => perform(button.dataset.action)));
 document.querySelectorAll('select,input').forEach(element => element.addEventListener('change', () => {
   if (element.dataset.binding) {
     $('arms-confirm').checked = false;
     $('launch-confirm').checked = false;
   }
+  if (taskDirty()) $('launch-confirm').checked = false;
   refreshControls();
 }));
 async function loop() { await poll(); window.setTimeout(loop, 1600); }
