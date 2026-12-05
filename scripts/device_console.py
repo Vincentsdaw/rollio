@@ -115,6 +115,56 @@ def update_bindings(text, values):
     return updated
 
 
+def collection_settings(config):
+    storage = config.get("storage", {})
+    output = storage.get("output_path", "")
+    tasks = dict(config.get("device_console", {}).get("collection_tasks", {}))
+    active = next((name for name, path in tasks.items() if path == output), "")
+    if output and not active:
+        active = "当前采集"
+        index = 2
+        while active in tasks:
+            active = f"当前采集 {index}"
+            index += 1
+        tasks[active] = output
+    return {"active": active, "tasks": tasks, "editable": storage.get("backend") == "local"}
+
+
+def update_collection_config(text, config, output, tasks):
+    """Keep the console presets and the collector's destination in one atomic update."""
+    storage_header = r"(?m)^[ \t]*\[storage\][ \t]*(?:#[^\n]*)?\n"
+    header = re.search(storage_header, text)
+    if not header:
+        raise ValueError("找不到可编辑的 [storage] 配置段。")
+    tail = text[header.end():]
+    next_header = re.search(r"(?m)^[ \t]*\[", tail)
+    end = next_header.start() if next_header else len(tail)
+    block, rest = tail[:end], tail[end:]
+    path_line = r"""(?m)^([ \t]*output_path[ \t]*=[ \t]*)(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*')([ \t]*(?:#[^\n]*)?)$"""
+    quoted = json.dumps(output, ensure_ascii=False)
+    if "output_path" in config["storage"]:
+        block, count = re.subn(path_line, lambda match: f"{match[1]}{quoted}{match[2]}", block)
+        if count != 1:
+            raise ValueError("保存位置需要使用单行 output_path 配置。")
+    else:
+        block = f"output_path = {quoted}\n" + block
+    updated = text[:header.end()] + block + rest
+
+    task_header = "[device_console.collection_tasks]"
+    task_body = "\n".join(f"{json.dumps(name, ensure_ascii=False)} = {json.dumps(path, ensure_ascii=False)}"
+                          for name, path in tasks.items())
+    task_section = r'(?m)^\[device_console\.collection_tasks\][ \t]*\n(?:"[^\n]* = "[^\n]*\n)*'
+    updated, count = re.subn(task_section, lambda _: f"{task_header}\n{task_body}\n", updated)
+    if not count:
+        updated = f"{updated.rstrip()}\n\n{task_header}\n{task_body}\n"
+
+    config["storage"]["output_path"] = output
+    config.setdefault("device_console", {})["collection_tasks"] = tasks
+    if tomllib.loads(updated) != config:
+        raise ValueError("无法在保留其他配置的情况下保存采集任务。")
+    return updated
+
+
 class Console:
     def __init__(self, config, runner=run):
         self.config = config.resolve()
@@ -248,6 +298,48 @@ class Console:
         atomic_write(self.config, updated)
         self.verified.clear()
         self.log(f"设备对应关系已保存。原配置备份：{backup.name}。请重新查询机械臂报告。")
+
+    def save_collection_task(self, payload):
+        self.assert_idle(allow_preview=True)
+        text, config = read_config(self.config)
+        original_revision = revision(text)
+        if payload.get("revision") != original_revision:
+            raise ValueError("配置已被其他程序修改，请重新加载页面后再保存。")
+        collection = collection_settings(config)
+        if not collection["editable"]:
+            raise ValueError("仅本地存储可以在接入台设置任务目录。")
+        name, output = payload.get("name"), payload.get("output_path")
+        for value, limit, label in ((name, 80, "任务名称"), (output, 4096, "保存目录")):
+            if (not isinstance(value, str) or not value.strip() or len(value) > limit
+                    or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+                raise ValueError(f"请输入有效的{label}。")
+        name, output = name.strip(), output.strip()
+        tasks = collection["tasks"]
+        selection = payload.get("selection")
+        if not isinstance(selection, str) or (selection and selection not in tasks):
+            raise ValueError("所选任务已变化，请重新选择。")
+        if name != selection and name in tasks:
+            raise ValueError("这个任务名称已存在，请选择已有任务或换一个名字。")
+        destination = (ROOT / output).resolve()
+        for task_name, path in tasks.items():
+            if task_name != selection and destination == (ROOT / path).resolve():
+                raise ValueError(f"此目录已用于「{task_name}」，请为新任务选择独立目录。")
+        parent = next(path for path in (destination, *destination.parents) if path.exists())
+        if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            raise ValueError("保存目录或其上级目录不可写，请检查路径和权限。")
+        if selection and name != selection:
+            del tasks[selection]
+        tasks[name] = output
+        updated = update_collection_config(text, config, output, tasks)
+        with self.lock:
+            if self.config.read_text(encoding="utf-8") != text:
+                raise ValueError("配置已被其他程序修改，请重新加载页面后再保存。")
+            atomic_write(self.config, updated)
+            # A verified hardware configuration stays valid after this storage-only edit.
+            for report in self.verified.values():
+                if report.get("config_hash") == original_revision:
+                    report["config_hash"] = revision(updated)
+            self.log(f"已切换到采集任务「{name}」，保存位置：{output}")
 
     def activate_can(self, payload):
         self.assert_idle(allow_preview=True)
@@ -407,6 +499,12 @@ class Console:
         problems += [f"缺少运行文件：{p}" for p in missing_runtime(read_config(self.config)[1], ROOT, "debug")]
         if problems:
             raise ValueError("；".join(problems))
+        try:
+            self.run([ROOT / "target/debug/rollio", "collect", "--check-resume", "--config", self.config], timeout=30)
+        except ValueError as exc:
+            if "was recorded with a different project config" in str(exc):
+                raise ValueError("所选目录中的数据集配置与本次采集不同，请在「采集任务」中换一个保存目录。") from exc
+            raise
         self.log("接入检查通过。相机取流、手柄实时数据和实际运动仍需在采集界面确认。")
 
     def assert_cameras_available(self):
@@ -480,6 +578,7 @@ class Console:
 
     def submit(self, action, payload):
         actions = {"scan": lambda: self.scan(), "save": lambda: self.save(payload),
+                   "save_collection_task": lambda: self.save_collection_task(payload),
                    "activate_can": lambda: self.activate_can(payload), "inspect": lambda: self.inspect_arms(payload),
                    "connect_vr": lambda: self.connect_vr(payload), "preflight": self.preflight,
                    "start_collect": lambda: self.start_collect(payload), "stop_collect": lambda: self.stop("collect"),
@@ -581,6 +680,7 @@ class Console:
                     "verified": {role: self.report_current(role, devices, revision(text)) for role in ROLES[:2]},
                     "processes": processes, "vr_port": self.port_open(63901),
                     "vr_serial": self.vr_serial, "preview_port": self.preview_port, "output": config.get("storage", {}).get("output_path", ""),
+                    "collection": collection_settings(config),
                     "collect_url": f"http://127.0.0.1:{config.get('ui', {}).get('http_port', 3000)}"}
 
 

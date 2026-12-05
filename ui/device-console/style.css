@@ -1218,6 +1218,61 @@ input[type="checkbox"] {
   margin-bottom: 4px;
 }
 
+.collection-task {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  margin-top: 14px;
+  padding: 14px 0;
+}
+
+.collection-task h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.collection-task .output-label {
+  margin-top: 8px;
+}
+
+#task-editor:not([hidden]) {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+#task-editor label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+#task-editor input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+#task-hint {
+  margin: 0;
+}
+
+#task-hint:empty {
+  display: none;
+}
+
 .recording-guide {
   border-top: 1px solid var(--border);
   margin-top: 16px;

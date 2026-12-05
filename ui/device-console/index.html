@@ -276,6 +276,25 @@
       <section class="card launch-card" id="launch">
         <h2>启动采集服务</h2>
         <p>启动前会重新检测所有设备，并检查本次查询的机械臂报告。</p>
+        <section class="collection-task" aria-labelledby="collection-task-heading">
+          <h3 id="collection-task-heading">采集任务</h3>
+          <div class="output-label">当前任务 <strong id="active-task">等待载入</strong></div>
+          <div class="output-label">数据保存位置</div>
+          <code id="output"></code>
+          <div id="task-editor" hidden>
+            <label for="task-select">选择任务</label>
+            <select id="task-select"></select>
+            <label for="task-name">任务名称</label>
+            <input type="text" id="task-name" maxlength="80" placeholder="例如：桌面整理">
+            <label for="task-output">任务保存目录</label>
+            <input type="text" id="task-output" maxlength="4096" spellcheck="false" placeholder="./output/任务名称">
+            <div class="task-actions">
+              <button type="button" id="task-cancel" hidden>取消修改</button>
+              <button type="button" data-action="save_collection_task" id="task-save">保存并使用</button>
+            </div>
+            <p class="hint" id="task-hint" aria-live="polite"></p>
+          </div>
+        </section>
         <label class="checkline"><input type="checkbox" id="launch-confirm"> 我已确认左右设备对应正确、机械臂周围无障碍且急停可用，允许启动采集。</label>
         <button class="primary full" data-action="start_collect" data-clean data-confirm="launch-confirm">检查并启动采集服务 →</button>
         <button class="full" data-action="preflight" data-clean>仅检查接入条件</button>
@@ -299,8 +318,6 @@
           </details>
         </div>
 
-        <div class="output-label">数据保存位置</div>
-        <code id="output"></code>
       </section>
     </aside>
   </div>
