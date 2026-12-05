@@ -1,3 +1,5 @@
+> **适用范围：历史单臂遥操运行包。** 当前脚本未包含双臂三相机 LeRobot 采集所需的 encoder、LeRobot assembler/storage 和相机驱动。不要将它当作当前完整采集系统的迁移包。当前部署请使用 [源码部署说明](../docs/piper-linux-deployment.md)。
+
 # PiPER 遥操独立打包目录
 
 本目录为本次新增内容。原项目的既有代码、配置和构建入口保持不变。

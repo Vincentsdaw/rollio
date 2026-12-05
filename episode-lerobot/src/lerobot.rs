@@ -842,7 +842,7 @@ mod tests {
     fn training_validation_rejects_missing_future_stale_and_invalid_actions() {
         let text = include_str!("../../config/xrobot-piper-dual.toml");
         let project: rollio_types::config::ProjectConfig = text.parse().unwrap();
-        let config = project.assembler_runtime_config_v2(text.into());
+        let mut config = project.assembler_runtime_config_v2(text.into());
         let mut episode = EpisodeAssemblyInput {
             episode_index: 0,
             start_time_us: 1_000_000,
@@ -874,6 +874,14 @@ mod tests {
             .to_string()
             .contains("no causal"));
         episode.action_samples.get_mut(&key).unwrap()[0].timestamp_us = 800_000;
+        // PiPER retains the last actual sent target, including after operator Park.
+        assert!(training_actions(&config.actions)
+            .all(|action| action.max_age_ms.is_none()));
+        validate_training_actions(&config, &episode).unwrap();
+        // Streams explicitly opting into an age bound must still reject stale data.
+        for action in &mut config.actions {
+            action.max_age_ms = Some(100);
+        }
         assert!(validate_training_actions(&config, &episode)
             .unwrap_err()
             .to_string()

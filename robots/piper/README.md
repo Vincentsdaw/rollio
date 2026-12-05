@@ -12,7 +12,7 @@
   PiPER sent-action 沿用最后实际发送目标；保存前检查因果样本、维数和有限值，状态／相机保留年龄检查。
   校验失败不生成训练 episode；raw、视频与错误说明移入 `assembler.staging_dir/recovery/`。
   默认 staging 在 `/dev/shm`，恢复数据需在重启前复制到磁盘。
-- 新录制输出：单臂 `output/xrobot-piper-v21`，双臂 `output/xrobot-piper-dual-v21`。
+- 新录制输出：单臂 `output/xrobot-piper-v21-aligned_ab_continue`，双臂 `output/book_v1_ab_continue`。
   历史 `output/xrobot-piper-dual` 未迁移。保存器拒绝混合不同版本/路径模板/采样率的目录。
 - 修正 v2.1 版本字段、RGB 三通道、官方 episode_chunk/video_key 路径模板；视频目录
   使用完整 feature 名（如 `observation.images.wrist_left__color`）。补齐 tasks、episode stats、
@@ -31,7 +31,7 @@
 | `config/xrobot-piper-dual.toml` | 双臂 PiPER，同一驱动两个独立进程 | 左腕、右腕、第三视角 | 左 6 关节 + 左夹爪 + 右 6 关节 + 右夹爪 |
 | `config/xrobot-nero.toml` | 单臂 Nero | 右腕、第三视角 | 7 关节 IK 目标 + 1 夹爪命令 |
 
-以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-v21/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
+以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-v21-aligned_ab_continue/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
 
 ```bash
 source robots/piper/.venv/bin/activate

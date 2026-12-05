@@ -43,7 +43,7 @@ recorded_states = []
 
 [[devices]]
 name = "piper"
-executable = "/home/yeti/project/Rollio_VR-main/robots/piper/.venv/bin/rollio-device-piper"
+executable = "robots/piper/.venv/bin/rollio-device-piper"
 driver = "piper"
 id = "can0"
 interface = "can0"
@@ -55,7 +55,7 @@ tcp_pose = [0.0, 0.0, 0.133, 0.0, 0.0, 0.0, 1.0]
 
 [devices.motion]
 enabled = true
-limits_report = "/home/yeti/project/Rollio_VR-main/robots/piper/device-info.json"
+limits_report = "robots/piper/device-info.json"
 controller = "js"
 allow_enable = true
 record_sent_actions = true

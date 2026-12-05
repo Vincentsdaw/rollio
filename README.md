@@ -1,3 +1,6 @@
+> PiPER 单臂／双臂 + 三相机：[中文使用指南](docs/piper-usage-zh.md) · [Linux 部署说明](docs/piper-linux-deployment.md)。
+> 本仓库包含第三方源码；新主机需要重新构建并生成本机配置。编译缓存、虚拟环境、采集数据和现场日志不随源码提交。
+
 # Rollio
 
 [![pipeline status](https://jihulab.com/discoverrobotics/s2-restricted/data-factory/rollio/badges/main/pipeline.svg)](https://jihulab.com/discoverrobotics/s2-restricted/data-factory/rollio/-/pipelines)
