@@ -46,7 +46,7 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
@@ -278,6 +278,7 @@ impl EpisodeManager {
                 episode_index,
                 controller_ts_us,
             } => {
+                eprintln!("rollio-episode-lerobot: RecordingStart episode={episode_index} start_us={controller_ts_us}");
                 let extra_params = self
                     .prepared_extra_params
                     .remove(&episode_index)
@@ -303,6 +304,9 @@ impl EpisodeManager {
                 if let Some(episode) = self.episodes.get_mut(&episode_index) {
                     episode.stop_time_us = Some(controller_ts_us);
                     episode.ready_wait_started_us = Some(unix_timestamp_us());
+                    eprintln!("rollio-episode-lerobot: RecordingStop episode={episode_index} stop_us={controller_ts_us}; waiting for Keep and camera EndOfStream");
+                } else {
+                    eprintln!("rollio-episode-lerobot: WARNING RecordingStop for unknown episode={episode_index}");
                 }
                 if self.active_episode_index == Some(episode_index) {
                     self.active_episode_index = None;
@@ -315,10 +319,14 @@ impl EpisodeManager {
                     episode
                         .ready_wait_started_us
                         .get_or_insert_with(unix_timestamp_us);
+                    eprintln!("rollio-episode-lerobot: EpisodeKeep episode={episode_index}; save requested");
+                } else {
+                    eprintln!("rollio-episode-lerobot: WARNING EpisodeKeep for unknown episode={episode_index}; nothing to stage");
                 }
                 false
             }
             ControlEvent::EpisodeDiscard { episode_index } => {
+                eprintln!("rollio-episode-lerobot: EpisodeDiscard episode={episode_index}");
                 if self.episodes.remove(&episode_index).is_some() {
                     remove_episode_artifacts(&self.config.staging_dir, episode_index);
                 }
@@ -469,7 +477,12 @@ impl EpisodeManager {
         };
         match header.kind {
             EncodedPacketKind::Packet => buffer.observe_packet(header, payload),
-            EncodedPacketKind::EndOfStream => buffer.observe_eos(header),
+            EncodedPacketKind::EndOfStream => {
+                if !buffer.eos_received {
+                    eprintln!("rollio-episode-lerobot: EndOfStream episode={episode_index} camera={channel_id} packets={}", buffer.packets.len());
+                }
+                buffer.observe_eos(header);
+            }
         }
         if buffer.failed.is_some() && !episode.failed_cameras.iter().any(|id| id == channel_id) {
             episode.failed_cameras.push(channel_id.to_string());
@@ -549,6 +562,9 @@ impl EpisodeManager {
             let Some(episode) = self.episodes.remove(&episode_index) else {
                 continue;
             };
+            eprintln!("rollio-episode-lerobot: staging episode={episode_index} cameras={} observation_samples={} action_samples={}",
+                episode.camera_streams.len(), episode.observation_samples.values().map(Vec::len).sum::<usize>(),
+                episode.action_samples.values().map(Vec::len).sum::<usize>());
             // The assembler no longer bounds staging-directory occupancy; storage
             // owns the staged file once `EpisodeReady` is published. Always hand the
             // ready episode to the stage worker.
@@ -683,6 +699,15 @@ pub fn run_with_config(config: AssemblerRuntimeConfigV2) -> Result<(), Box<dyn E
     let process_id = config.process_id.clone();
     let (worker_tx, worker_rx, worker_handle) = spawn_stage_worker(config.clone())?;
     let mut manager = EpisodeManager::new(config);
+    eprintln!(
+        "rollio-episode-lerobot: ready pid={} cameras={} observations={} actions={} staging_dir={}",
+        std::process::id(),
+        camera_subscribers.len(),
+        observation_subscribers.len(),
+        action_subscribers.len(),
+        manager.config.staging_dir
+    );
+    let mut last_progress = Instant::now();
 
     let mut shutdown_requested = false;
     'main_loop: loop {
@@ -713,6 +738,11 @@ pub fn run_with_config(config: AssemblerRuntimeConfigV2) -> Result<(), Box<dyn E
         while let Ok(event) = worker_rx.try_recv() {
             match event {
                 WorkerEvent::Staged(staged) => {
+                    eprintln!(
+                        "rollio-episode-lerobot: staged episode={} path={}; notifying storage",
+                        staged.episode_index,
+                        staged.staging_dir.display()
+                    );
                     episode_ready_publisher.send_copy(EpisodeReady {
                         episode_index: staged.episode_index,
                         staging_dir: FixedString256::new(&staged.staging_dir.to_string_lossy()),
@@ -743,6 +773,17 @@ pub fn run_with_config(config: AssemblerRuntimeConfigV2) -> Result<(), Box<dyn E
             }
         }
 
+        if last_progress.elapsed() >= Duration::from_secs(5) {
+            for (index, episode) in &manager.episodes {
+                eprintln!("rollio-episode-lerobot: progress episode={index} stop={} keep={} camera_eos={}/{} packets={} observations={} actions={}",
+                    episode.stop_time_us.is_some(), episode.keep_requested,
+                    episode.camera_streams.values().filter(|x| x.eos_received).count(), manager.camera_channel_ids.len(),
+                    episode.camera_streams.values().map(|x| x.packets.len()).sum::<usize>(),
+                    episode.observation_samples.values().map(Vec::len).sum::<usize>(),
+                    episode.action_samples.values().map(Vec::len).sum::<usize>());
+            }
+            last_progress = Instant::now();
+        }
         if shutdown_requested && manager.episodes.is_empty() {
             let _ = worker_tx.send(WorkerCommand::Shutdown);
             shutdown_requested = false;
@@ -1269,6 +1310,7 @@ mod tests {
 
     fn manager_with_slots(staging_slots: u32) -> EpisodeManager {
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "episode-lerobot-test".into(),
             format: EpisodeFormat::LeRobotV2_1,
             fps: 30,
@@ -1308,6 +1350,11 @@ mod tests {
         let text = include_str!("../../config/xrobot-piper-dual.toml");
         let project: rollio_types::config::ProjectConfig = text.parse().unwrap();
         let mut config = project.assembler_runtime_config_v2(text.into());
+        config.lerobot = None;
+        // This rejection/recovery case explicitly opts into a bounded action age.
+        for action in config.actions.iter_mut().filter(|action| action.training) {
+            action.max_age_ms = Some(100);
+        }
         // Small synthetic frames test the same assembler/muxer without hardware.
         for camera in &mut config.cameras {
             camera.width = 64;
@@ -1380,6 +1427,37 @@ mod tests {
         let rows = crate::lerobot::build_episode_rows(&config, &episode);
         assert_eq!(rows.row_count(), 4);
         assert!(rows.action_rows.iter().all(|row| row.len() == 14));
+        // Optional retained synthetic fixture for the official Python loader smoke test.
+        if let Ok(export) = std::env::var("ROLLIO_TEST_EXPORT_DIR") {
+            fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
+                std::fs::create_dir_all(target).unwrap();
+                for entry in std::fs::read_dir(source).unwrap() {
+                    let entry = entry.unwrap();
+                    let destination = target.join(entry.file_name());
+                    if entry.file_type().unwrap().is_dir() {
+                        copy_tree(&entry.path(), &destination);
+                    } else {
+                        std::fs::copy(entry.path(), destination).unwrap();
+                    }
+                }
+            }
+            copy_tree(&staged.staging_dir, std::path::Path::new(&export));
+        }
+        let mut invalid = episode.clone();
+        invalid.episode_index = 1;
+        invalid.stop_time_us = invalid.start_time_us + 300_000;
+        let error = stage_episode(&config, &invalid).unwrap_err().to_string();
+        assert!(error.contains("invalid training action"));
+        let recovery = std::fs::read_dir(dir.join("recovery"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(recovery.join("validation_error.json").exists());
+        assert!(recovery.join("raw").exists());
+        assert!(recovery.join("videos").exists());
+        assert!(!dir.join("episode_000001").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1501,6 +1579,7 @@ mod tests {
             unix_timestamp_us()
         ));
         let mut export = config;
+        export.lerobot = None;
         export.staging_dir = dir.to_string_lossy().into_owned();
         let staged = stage_episode(&export, &episode).unwrap();
         assert!(staged

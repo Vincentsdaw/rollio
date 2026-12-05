@@ -18,7 +18,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ObservationSample {
     pub timestamp_us: u64,
     pub values: Vec<f64>,
@@ -58,12 +58,7 @@ pub(crate) fn stage_episode(
     }
     fs::create_dir_all(&staging_dir)?;
 
-    // 1. LeRobot v2.1 row-aligned Parquet (lossy; downsampled to fps).
-    let parquet_path =
-        lerobot::staged_parquet_path(&staging_dir, episode.episode_index, config.chunk_size);
-    let frame_count = lerobot::write_episode_parquet(&parquet_path, config, episode)?;
-
-    // 2. Mux per-camera packets into the staged video container.
+    // 1. Mux per-camera packets into the staged video container.
     for camera in &config.cameras {
         let stream = episode
             .camera_streams
@@ -91,12 +86,77 @@ pub(crate) fn stage_episode(
         muxer::mux_camera_stream(&staging_dir, &relative, stream)?;
     }
 
-    // 3. Per-channel raw Parquet (lossless; complete bus history).
+    // 2. Per-channel raw Parquet (lossless; complete bus history).
     raw::write_episode_raw_dump(&staging_dir, config, episode)?;
+
+    if config.lerobot.is_some() {
+        let result = crate::alignment::preserve_sources(&staging_dir, config, episode)
+            .and_then(|sources| crate::alignment::export(&staging_dir, config, episode, &sources));
+        if let Err(error) = result {
+            let recovery = Path::new(&config.staging_dir)
+                .join("recovery")
+                .join(format!(
+                    "invalid_episode_{:06}_{}",
+                    episode.episode_index,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_nanos()
+                ));
+            fs::write(
+                staging_dir.join("validation_error.json"),
+                serde_json::to_vec_pretty(&serde_json::json!({
+                    "episode_index": episode.episode_index, "error": error.to_string(),
+                    "controller_start_us": episode.start_time_us,
+                    "controller_stop_us": episode.stop_time_us,
+                    "embedded_config_toml": config.embedded_config_toml,
+                }))?,
+            )?;
+            fs::create_dir_all(recovery.parent().unwrap())?;
+            fs::rename(&staging_dir, &recovery)?;
+            return Err(format!("{error}; raw/video recovery: {}", recovery.display()).into());
+        }
+        return Ok(StagedEpisode {
+            episode_index: episode.episode_index,
+            staging_dir,
+        });
+    }
+
+    // A rejected recording remains available for diagnosis, outside the dataset.
+    // Preserve raw samples AND videos before validating; never silently discard it.
+    let parquet_path =
+        lerobot::staged_parquet_path(&staging_dir, episode.episode_index, config.chunk_size);
+    let frame_count = match lerobot::write_episode_parquet(&parquet_path, config, episode) {
+        Ok(count) => count,
+        Err(error) => {
+            let recovery = Path::new(&config.staging_dir)
+                .join("recovery")
+                .join(format!(
+                    "invalid_episode_{:06}_{}",
+                    episode.episode_index,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_nanos()
+                ));
+            fs::write(
+                staging_dir.join("validation_error.json"),
+                serde_json::to_vec_pretty(&serde_json::json!({
+                    "episode_index": episode.episode_index,
+                    "controller_start_us": episode.start_time_us,
+                    "controller_stop_us": episode.stop_time_us,
+                    "error": error.to_string(),
+                    "embedded_config_toml": config.embedded_config_toml,
+                }))?,
+            )?;
+            fs::create_dir_all(recovery.parent().unwrap())?;
+            fs::rename(&staging_dir, &recovery)?;
+            return Err(format!("{error}; raw/video recovery: {}", recovery.display()).into());
+        }
+    };
 
     // 4. Dataset metadata. Written last so it can advertise the row count
     //    and the raw_path the previous steps just produced.
     lerobot::write_stage_metadata(&staging_dir, config, episode, frame_count)?;
+    crate::stats::write(&staging_dir, config, episode)?;
 
     Ok(StagedEpisode {
         episode_index: episode.episode_index,

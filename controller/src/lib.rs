@@ -6,6 +6,7 @@ mod device_query;
 mod discovery;
 mod episode;
 mod episode_extra;
+mod episode_progress;
 mod process;
 mod runtime_paths;
 mod runtime_plan;

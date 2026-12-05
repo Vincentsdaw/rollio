@@ -2040,6 +2040,7 @@ mod tests {
     fn stage_episode_mcap_flattens_episode_extra_params() {
         let root = tempfile::tempdir().expect("tempdir");
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "mcap-test".into(),
             format: EpisodeFormat::Mcap,
             fps: 30,
@@ -2120,6 +2121,7 @@ mod tests {
         // jump 300->200. A correct global merge emits 100,200,300.
         let root = tempfile::tempdir().expect("tempdir");
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "mcap-test".into(),
             format: EpisodeFormat::Mcap,
             fps: 30,
@@ -2189,6 +2191,7 @@ mod tests {
     fn stage_episode_mcap_uses_custom_derived_action_name() {
         let root = tempfile::tempdir().expect("tempdir");
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "mcap-test".into(),
             format: EpisodeFormat::Mcap,
             fps: 30,
@@ -2205,6 +2208,7 @@ mod tests {
                 record_name: Some("joint_position_ik".into()),
                 training: true,
                 retain_previous_sample: false,
+                max_age_ms: None,
                 value_len: 7,
             }],
             sensors: Vec::new(),
@@ -2369,6 +2373,7 @@ mod tests {
     fn stage_episode_mcap_injects_recording_metadata() {
         let root = tempfile::tempdir().expect("tempdir");
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "mcap-test".into(),
             format: EpisodeFormat::Mcap,
             fps: 30,

@@ -1,3 +1,5 @@
+mod timing;
+
 use clap::{Parser, Subcommand};
 use iceoryx2::prelude::*;
 use rollio_bus::{
@@ -16,6 +18,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use timing::{TimingLog, TimingRow};
 use v4l::buffer::Type;
 use v4l::capability::Flags as CapabilityFlags;
 use v4l::format::{Format, FourCC};
@@ -684,6 +687,8 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
         .open_or_create()?;
     let control_subscriber = control_service.subscriber_builder().create()?;
 
+    let mut timing_log =
+        TimingLog::from_env(&format!("{}-{}", config.bus_root, config.channel_type))?;
     let mut stream = MmapStream::with_buffers(&device, Type::VideoCapture, 4)?;
     stream.set_timeout(Duration::from_millis(1000));
 
@@ -704,6 +709,7 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
     // so the recording session is not killed by a transient hardware
     // glitch.
     let mut dropped_malformed_frames: u64 = 0;
+    let mut dropped_empty_frames: u64 = 0;
     let mut last_malformed_log = Instant::now() - Duration::from_secs(5);
 
     eprintln!(
@@ -730,6 +736,7 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
             return Ok(());
         }
 
+        let wait_start = timing_log.enabled().then(read_monotonic_us);
         let (buffer, metadata) = match stream.next() {
             Ok(frame) => frame,
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -745,8 +752,18 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
             Err(error) => return Err(error.into()),
         };
 
+        // DQBUF return time is a host delivery observation, not exposure time.
+        let mut timing = wait_start.map(|start| TimingRow::capture(metadata, start));
         let bytes_used = metadata.bytesused as usize;
         if bytes_used == 0 {
+            dropped_empty_frames += 1;
+            timing_log.finish(
+                timing,
+                "empty",
+                dropped_malformed_frames,
+                dropped_empty_frames,
+                None,
+            );
             continue;
         }
         let frame_data = match buffer.get(..bytes_used) {
@@ -765,6 +782,13 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
                     );
                     last_malformed_log = Instant::now();
                 }
+                timing_log.finish(
+                    timing,
+                    "malformed_size",
+                    dropped_malformed_frames,
+                    dropped_empty_frames,
+                    None,
+                );
                 continue;
             }
         };
@@ -780,19 +804,31 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
                     );
                     last_malformed_log = Instant::now();
                 }
+                timing_log.finish(
+                    timing,
+                    "conversion_error",
+                    dropped_malformed_frames,
+                    dropped_empty_frames,
+                    None,
+                );
                 continue;
             }
         };
 
         // Refresh the boot offset roughly once per second so NTP slew
         // does not silently drift the per-frame UNIX timestamps.
-        if last_offset_refresh.elapsed() >= Duration::from_secs(1) {
+        let offset_before = clock_offset.offset_us;
+        let refreshed = last_offset_refresh.elapsed() >= Duration::from_secs(1);
+        if refreshed {
             clock_offset.refresh();
             last_offset_refresh = Instant::now();
         }
-        let timestamp_us = clock_offset
-            .timeval_to_unix_us(metadata.timestamp.sec, metadata.timestamp.usec)
-            .unwrap_or_else(|| wallclock_timestamp_us().unwrap_or(0));
+        let mapped_us =
+            clock_offset.timeval_to_unix_us(metadata.timestamp.sec, metadata.timestamp.usec);
+        let timestamp_us = mapped_us.unwrap_or_else(|| wallclock_timestamp_us().unwrap_or(0));
+        if let Some(row) = timing.as_mut() {
+            row.set_mapping(&clock_offset, offset_before, refreshed, mapped_us);
+        }
         let payload = converted.as_slice();
         let mut sample = publisher.loan_slice_uninit(payload.len())?;
         *sample.user_header_mut() = CameraFrameHeader {
@@ -804,6 +840,13 @@ fn run_camera(config: RunConfig) -> Result<(), DynError> {
         };
         let sample = sample.write_from_slice(payload);
         sample.send()?;
+        timing_log.finish(
+            timing,
+            "published",
+            dropped_malformed_frames,
+            dropped_empty_frames,
+            Some((timestamp_us, frame_index)),
+        );
 
         frame_index += 1;
         if last_status_log.elapsed() >= Duration::from_secs(1) {
@@ -1072,14 +1115,16 @@ fn wallclock_timestamp_us() -> Result<u64, DynError> {
 /// microsecond value we sample `(SystemTime::now(), CLOCK_MONOTONIC now)`
 /// and apply the difference. The offset is re-sampled periodically by the
 /// caller to absorb NTP slew.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct MonotonicToUnixOffset {
     offset_us: i128,
+    anchor_system_us: i128,
+    anchor_monotonic_us: i128,
 }
 
 impl MonotonicToUnixOffset {
     fn new() -> Self {
-        let mut this = Self { offset_us: 0 };
+        let mut this = Self::default();
         this.refresh();
         this
     }
@@ -1091,6 +1136,8 @@ impl MonotonicToUnixOffset {
             .unwrap_or(0);
         let monotonic_us = read_monotonic_us();
         self.offset_us = unix_us - monotonic_us;
+        self.anchor_system_us = unix_us;
+        self.anchor_monotonic_us = monotonic_us;
     }
 
     fn timeval_to_unix_us(&self, sec: i64, usec: i64) -> Option<u64> {
@@ -1430,7 +1477,10 @@ profile = { width = 640, height = 480, fps = 30, pixel_format = "bgr24" }
 
     #[test]
     fn monotonic_to_unix_offset_returns_none_for_zero_timeval() {
-        let offset = MonotonicToUnixOffset { offset_us: 1_000 };
+        let offset = MonotonicToUnixOffset {
+            offset_us: 1_000,
+            ..Default::default()
+        };
         assert_eq!(offset.timeval_to_unix_us(0, 0), None);
     }
 
@@ -1439,6 +1489,7 @@ profile = { width = 640, height = 480, fps = 30, pixel_format = "bgr24" }
         // Synthetic offset so the math is checkable without sampling clocks.
         let offset = MonotonicToUnixOffset {
             offset_us: 1_700_000_000_000_000, // ~2023-11-15 UTC, in us
+            ..Default::default()
         };
         // monotonic = 5.5 seconds since boot
         let unix_us = offset

@@ -935,6 +935,12 @@ pub struct TeleopGate {
 }
 
 impl TeleopGate {
+    /// Group permit only: healthy operator A+B may keep an existing recording
+    /// alive while motion remains revoked. This never authorizes motion/start.
+    pub fn permits_recording_continuation(&self) -> bool {
+        self.permits_motion() || self.reserved[0] == 1
+    }
+
     pub fn permits_motion(&self) -> bool {
         self.engaged != 0 && self.tracking_valid != 0 && self.filter_valid != 0
     }

@@ -101,7 +101,7 @@ class ArmCommandRuntime:
             frequency_hz=config.arm.control_frequency_hz,
         )
         if config.motion.record_sent_actions:
-            self.controller.on_follow_command_sent = lambda joints: self.ipc.publish_sent_joints(
+            self.controller.on_command_sent = lambda joints: self.ipc.publish_sent_joints(
                 round(self.wall_clock() * 1_000_000), joints
             )
         self.model = model

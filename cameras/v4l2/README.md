@@ -96,3 +96,54 @@ Recording/preview encoder blocks: see [`encoder/README.md`](../../encoder/README
 ## See also
 
 - [`rollio-encoder`](../../encoder/README.md), [`docs/design/legacy/device-as-binaries.md`](../../docs/design/legacy/device-as-binaries.md).
+
+## Timing diagnostics (opt in)
+
+Set `ROLLIO_CAMERA_TIMING_LOG_DIR` before `rollio collect` to write a buffered
+CSV for each camera process. The same switch enables the RealSense CSVs.
+`ROLLIO_REALSENSE_TIMING_LOG_DIR` is retained as a legacy alias for both drivers;
+a present common variable takes precedence, including an empty value to disable.
+No timestamp conversion, buffer policy, or publication cadence is intentionally
+changed. CSV creation failure aborts camera startup. Runtime write failures report
+an error and disable diagnostics while publication continues.
+
+Files are created exclusively with a driver/bus/channel/PID/session suffix.
+The CSV header is flushed at creation, rows are buffered (64 KiB) and flushed
+roughly once per second of activity, with a final flush on orderly exit. A forced
+kill can lose the buffered tail; flush is not fsync.
+
+V4L2 schema (microseconds except raw timeval seconds and flags/counts):
+
+- `v4l2_sequence`, `v4l2_timestamp_sec`, `v4l2_timestamp_usec`, `v4l2_flags`,
+  `bytes_used`: unmodified kernel buffer metadata. Sequence gaps indicate gaps in
+  delivered buffers, not proof of sensor or USB failure; the counter may wrap/reset.
+- `delivery_monotonic_us`, `delivery_system_us`, `clock_read_span_us`,
+  `dequeue_wait_us`: host clocks immediately after `stream.next()` returns,
+  their sampling bracket and stream-wait duration. This observes userspace
+  delivery, not exposure or USB arrival.
+- `disposition`: `published`, `empty`, `malformed_size`, or `conversion_error`.
+  Rejected buffers still get rows, with mapping/publication fields blank.
+- `offset_refreshed`, `offset_before_us`, `offset_after_us`, `anchor_system_us`,
+  `anchor_monotonic_us`: actual mapping offset and clock samples used. The
+  existing once-per-second refresh remains intact.
+- `mapped_unix_us`, `wallclock_fallback`, `published_us`, `published_index`:
+  converted time, whether conversion failed and the existing wall-clock fallback
+  was used, and successful IPC publication identity. A fallback leaves mapped
+  time blank. The driver does not add a monotonicity clamp.
+- `dropped_malformed`, `dropped_empty`: cumulative driver rejection counts.
+- `processing_end_monotonic_us`, `previous_log_write_us`: processing end before
+  this CSV write, and preceding CSV formatting/write/flush cost (first row zero).
+
+Check `v4l2_flags & 0xe000`: `0x2000` declares `CLOCK_MONOTONIC`, while zero
+is an unspecified/legacy domain and must not automatically be treated as verified
+monotonic time. `v4l2_flags & 0x70000` describes the driver-declared timestamp
+source (`0` end-of-frame, `0x10000` start-of-exposure). The current conversion
+assumes monotonic timestamps; diagnostics expose flags to verify that assumption
+on a new camera, rather than silently changing it. They cannot establish physical
+exposure alignment across camera models.
+
+For LRCP IMX586 USB `1c45:6200`, the operator verified YUYV 640×480 at 30 fps
+on `/dev/video14`. `config/xrobot-piper-dual.toml` uses that capture node for
+`third_person`; prefer its actual `/dev/v4l/by-id/…` symlink once identified,
+because numeric device nodes may change after reconnecting. Do not use another
+camera's node or a UVC metadata-only node.

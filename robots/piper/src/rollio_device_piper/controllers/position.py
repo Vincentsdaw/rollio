@@ -49,7 +49,7 @@ class PositionController(ArmController):
         Deadline(frequency_hz, clock)
         if frequency_hz < 20:
             raise MotionError("position host frequency must be in 20..250 Hz")
-        self.on_follow_command_sent = None
+        self.on_command_sent = None
         self.frequency_hz = frequency_hz
         self.diagnostics = LoopDiagnostics(frequency_hz)
         self.target_cache = None
@@ -157,6 +157,8 @@ class PositionController(ArmController):
         command = limits.clip(clamp_joint_step(command, reference), "bounded command")
         self._backend.send(command)
         self._last_sent_command = command
+        if self.on_command_sent is not None:
+            self.on_command_sent(command)
         return command
 
     def _send_record(self, measured, command, goal, previous, limits):
@@ -235,8 +237,6 @@ class PositionController(ArmController):
                     break
                 command = cache.goal
                 previous = self._send_record(state.positions, command, cache.goal, previous, limits)
-                if self.on_follow_command_sent is not None:
-                    self.on_follow_command_sent(previous)
                 if (
                     trace_tcp
                     and update is not None

@@ -1,5 +1,26 @@
 # PiPER：FK、IK、控制器与 Rollio IPC 章节
 
+## 采集质量修复（2026-12-01）
+
+- 单/双 PiPER 配置只允许在控制组稳定跟随、permit 心跳有效时开始录制。
+  A 单键退出跟随、组故障/permit 心跳丢失会把录制转为 Pending；
+  健康的 A+B 只退出跟随并回零，已有录制继续到再次按 X。
+  X 确认保存，Y 丢弃。Disabled/Park 期间仍能保存或丢弃上一条，但不能新建录制。
+  Grip 松开只保持目标，不结束录制。录制内的 A+B Home 也写入 episode；
+  关节动作记录实际发送的回零目标，无新命令时沿用最后实际发送目标（夹爪失能后不表示物体被保持）。
+- Stop 使用收到的 permit 撤销时间裁定行时间边界，而不是控制器较晚轮询的时间。
+  PiPER sent-action 沿用最后实际发送目标；保存前检查因果样本、维数和有限值，状态／相机保留年龄检查。
+  校验失败不生成训练 episode；raw、视频与错误说明移入 `assembler.staging_dir/recovery/`。
+  默认 staging 在 `/dev/shm`，恢复数据需在重启前复制到磁盘。
+- 新录制输出：单臂 `output/xrobot-piper-v21`，双臂 `output/xrobot-piper-dual-v21`。
+  历史 `output/xrobot-piper-dual` 未迁移。保存器拒绝混合不同版本/路径模板/采样率的目录。
+- 修正 v2.1 版本字段、RGB 三通道、官方 episode_chunk/video_key 路径模板；视频目录
+  使用完整 feature 名（如 `observation.images.wrist_left__color`）。补齐 tasks、episode stats、
+  总视频/分块计数、连续 index/global_index 与 train split。图像统计来自解码 RGB，
+  按 64×48 缩放后遍历像素；保存期间会增加解码开销。
+- 离线三相机合成数据已用官方 LeRobot v2.1 + datasets 3.6.0 + PyAV 加载。
+  真实相机 PTS 抖动仍需另行修复，尚未进行新的硬件采集验收。
+
 ## 单臂／双臂统一采集入口
 
 所有模式均由 `rollio collect --config ...` 启动；Rollio 根据配置启动驱动实例、路由、编码器、assembler 和 storage：
@@ -10,7 +31,7 @@
 | `config/xrobot-piper-dual.toml` | 双臂 PiPER，同一驱动两个独立进程 | 左腕、右腕、第三视角 | 左 6 关节 + 左夹爪 + 右 6 关节 + 右夹爪 |
 | `config/xrobot-nero.toml` | 单臂 Nero | 右腕、第三视角 | 7 关节 IK 目标 + 1 夹爪命令 |
 
-以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-lerobot/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
+以上入口使用 LeRobot v2.1、30 fps。单臂 PiPER 写入 `output/xrobot-piper-v21/`，避免与原 MCAP 输出目录混用。原 `xrobot-nero-paxini-dual-rgb-collect.toml` 保留为作者的 MCAP／触觉参考配置；其中 dual-rgb 表示两台相机，不是双臂。
 
 ```bash
 source robots/piper/.venv/bin/activate
@@ -22,12 +43,12 @@ rollio collect --config config/xrobot-piper-dual.toml
 rollio collect --config config/xrobot-nero.toml
 ```
 
-每次只运行其中一个项目。上述是完成现场配置后的启动命令，PiPER 启动及正常退出都会主动回 Home。源代码变更后需统一重建 Rust 组件，尤其不能混用旧 controller/router/assembler 二进制。三路相机复用 `rollio-device-realsense`，只配置 color，YUYV 输入、CPU 编码、640×480、30 fps，不录深度。每台硬件须实际支持这个 profile；同时检查 USB 带宽及掉帧。
+每次只运行其中一个项目。上述是完成现场配置后的启动命令，PiPER 启动及正常退出都会主动回 Home。源代码变更后需统一重建 Rust 组件，尤其不能混用旧 controller/router/assembler 二进制。双臂配置的两台腕部 D405 使用 `rollio-device-realsense`，第三视角 LRCP IMX586 使用 `rollio-device-v4l2`（当前 `/dev/video14`）。三路均只配置 color，YUYV 输入、CPU 编码、640×480、30 fps，不录深度。每台硬件须实际支持这个 profile；同时检查 USB 带宽及掉帧。
 
 ### 首次现场配置
 
 - 双臂文件中的右 `can0`／左 `can1` 是待确认预设。辨认两台实体后，逐侧填写 `id`、`interface` 和自己的 `limits_report`，不能把一台设备报告复制为另一台的实测报告。
-- 三台相机按序列号绑定 `wrist_left`、`wrist_right`、`third_person`；将所有 `REPLACE_WITH_..._SERIAL` 替换为真实序列号后再启动。Nero 新入口同理。相机安装位置只由配置定义，驱动不关心它装在哪条臂上。
+- 双臂配置的 `wrist_left`／`wrist_right` 按 RealSense 序列号绑定，`third_person` 按 V4L2 捕获节点绑定；当前 `/dev/video14` 经现场查询确认支持 YUYV 640×480@30，插拔后需检查编号，拿到实际 `/dev/v4l/by-id/…` 路径后可替换为稳定路径。Nero 新入口仍按各自相机序列号配置。相机安装位置由配置定义。
 - 每台 PiPER 的 `[devices.kinematics].tcp_pose` 是法兰到 TCP 的 `[x,y,z,qx,qy,qz,qw]`，单位米／xyzw。当前两侧均 `[0,0,0.133,0,0,0,1]`；省略此表兼容原默认值。FK、IK、雅可比和手柄锚点使用一致的 TCP。`check-fk` 仍比较裸法兰；独立有限运动 CLI 保留原默认工具，不会自动读取项目配置中的自定义 TCP。
 - 两侧默认 100 mm 夹爪、1 N m 设置、六轴零位 Home、JS 200 Hz，同向基座映射。夹爪参数仍与每侧设备报告及现场读数核对。
 
@@ -51,14 +72,20 @@ rollio-config validate --config config/xrobot-piper-dual.toml
 | 左手操作 | 共用 episode 行为 |
 |---|---|
 | X 第一次 | 开始双臂和全部相机的同一条录制 |
-| X 第二次 | 停止采样，进入 Pending |
+| 右手 A+B（健康输入／路由） | 停止跟随并回 Home；已有录制继续，回零结束后仍继续 |
+| X 第二次 | 停止采样，进入 Pending，包括 A+B 之后 |
 | X 第三次 | 确认保留，等待全部视频结束后保存 |
 | Y | 丢弃正在录制或 Pending 的 episode |
 | X+Y | 不触发单独 X/Y 操作 |
 
+终端录制状态显示 `dataset_episode=N`，表示当前准备保存的数据编号；空目录从 0 开始，
+丢弃或保存失败不占号，下次开始仍使用该编号。成功保存后按磁盘已有最大编号加 1。
+`[SAVED]` 会读取保存元数据核对实际编号；内部消息仍使用唯一的采集尝试编号，
+诊断日志中明确标为 `recording_attempt`，避免迟到的视频包或确认消息混入下一次录制。
+
 X/Y 沿用作者的按住至少 150 ms、释放后才能再次触发的规则。开始录制前先进入跟随，等各侧反馈、动作和相机流就绪。原始请求 TCP 保留在 `raw/`；PiPER 训练动作取驱动发送返回后的关节目标和夹爪宽度，不是实测状态或固件 ACK。Nero 的 `joint_position_ik` 是有限 IK 目标，不能解释为 PiPER 的发送回执。
 
-普通松 Grip 不结束录制。活动跟随发生输入／路由故障或意外成员模式变化时，组撤权，并请求幂等 Stop：Recording→Pending，不开始新集、不自动保存、不自动恢复运动。驱动子进程退出时主控先停止录制，广播 FaultShutdown，再 Shutdown；健康 PiPER 跳过退出回零。本机错误也继续走原来的控制器停机路径。
+普通松 Grip 不结束录制。健康 A+B 后，组许可心跳携带仅允许已有录制继续的标记，不能用于启动录制或驱动运动；回零完成后的 Disabled 仍等 X 停止。关节和夹爪动作按事件保留最后实际发送值，真实反馈和相机时间新鲜度检查保留。活动跟随发生输入／路由故障或意外成员模式变化时，组撤权，并请求幂等 Stop：Recording→Pending，不开始新集、不自动保存、不自动恢复运动。驱动子进程退出时主控先停止录制，广播 FaultShutdown，再 Shutdown；健康 PiPER 跳过退出回零。本机错误也继续走原来的控制器停机路径。
 
 LeRobot assembler 正常退出或故障退出时，把尚未确认的机器人原始采样、已收到的视频包及恢复清单保留在 `assembler.staging_dir/recovery/`，不加入有效数据集。双臂默认位置为 `/dev/shm/rollio-xrobot-piper-dual/recovery/`，属于临时内存盘，重启会丢失，需及时复制。故障过程中只能保留已收到的数据；相机包可能不完整，恢复目录不是可直接训练的 LeRobot episode。强制杀死 assembler、断电或磁盘错误无法保证恢复。
 
