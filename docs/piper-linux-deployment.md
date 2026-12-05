@@ -83,7 +83,7 @@ ROLLIO_LOG_DIR="$camera_test_dir/runtime" \
 rollio collect --config config/local/xrobot-piper-dual.toml
 ```
 
-双臂进入健康跟随后，左 X 第一次开始 `[RECORDING]`，第二次停止 `[PENDING]`，第三次确认保存 `[SAVING]`。退出跟随可能自动停止录制，因此按终端当前状态操作。**只有 `[SAVED]` 和输出路径出现，才表示收到真实存储成功回执。** 第三次 X 发出请求和 Ctrl+C 退出本身都不等于保存完成。保存超过 10 秒会提示尚未确认，仍需等待或查看日志。
+双臂进入健康跟随后，左 X 第一次开始 `[RECORDING]`，第二次停止 `[PENDING]`，第三次确认保存 `[SAVING]`。A 单键退出、故障或心跳丢失会停止录制；健康 A+B 回零时已有录制继续，直到 X 停止，回零动作也会记录。因此按终端当前状态操作。**只有 `[SAVED]` 和输出路径出现，才表示收到真实存储成功回执。** 第三次 X 发出请求和 Ctrl+C 退出本身都不等于保存完成。保存超过 10 秒会提示尚未确认，仍需等待或查看日志。
 
 - `runtime/controller-episodes.log`：开始、停止、保存请求、真实成功、失败或退出前未确认。
 - `runtime/assembler.log`：相机 EOS、暂存阶段、统计计算进度与耗时。
@@ -99,7 +99,7 @@ rollio collect --config config/local/xrobot-piper-dual.toml
 ```bash
 uv venv .venv-audit --python 3.11
 uv pip install --python .venv-audit/bin/python pyarrow
-.venv-audit/bin/python scripts/check_episode_alignment.py output/xrobot-piper-dual-v21
+.venv-audit/bin/python scripts/check_episode_alignment.py output/xrobot-piper-dual-v21-home-aligned
 ```
 
 检查会报告动作/反馈陈旧程度、左右反馈偏差和视频时间覆盖；非零退出码需要查看报告。它不验证硬件同步曝光或物理 TCP 标定。

@@ -208,6 +208,7 @@ mod tests {
 
     fn config_with_one_observation() -> AssemblerRuntimeConfigV2 {
         AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "raw-test".into(),
             format: EpisodeFormat::LeRobotV2_1,
             fps: 30,

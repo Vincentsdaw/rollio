@@ -87,6 +87,14 @@ class CrossProcessTests(unittest.TestCase):
             node, f"{grip_topic}/actions/parallel_position_sent", reference.ParallelVector2
         )
         sent_width = sent_width_svc.subscriber_builder().create()
+        training_joints_svc = open_service(
+            node, f"{bus_root}/arm/actions/joint_position_target", reference.JointVector15
+        )
+        training_joints = training_joints_svc.subscriber_builder().create()
+        training_gripper_svc = open_service(
+            node, f"{grip_topic}/actions/parallel_width_and_enable", reference.ParallelVector2
+        )
+        training_gripper = training_gripper_svc.subscriber_builder().create()
         inline = f'''driver="piper"
 id="can0"
 interface="can0"
@@ -95,6 +103,7 @@ bus_root="{bus_root}"
 enabled=true
 limits_report="/unused/offline-test-report.json"
 record_sent_actions=true
+record_home_training_actions=true
 gripper_effort_nm=1.0
 gripper_max_width_m=0.1
 [[channels]]
@@ -184,6 +193,13 @@ control_frequency_hz=200.0
                         return True
                 return False
 
+            def training_width_seen(width, enabled):
+                while (sample := training_gripper.receive()) is not None:
+                    msg = sample.payload().contents
+                    if msg.len == 2 and tuple(msg.values) == (width, enabled):
+                        return msg.timestamp_us > 0
+                return False
+
             for width in (0.10000000149, 0.05, 0.0):
                 send(
                     width_pub,
@@ -193,6 +209,7 @@ control_frequency_hz=200.0
                 recorded = sent_width.receive()
                 self.assertIsNotNone(recorded)
                 self.assertEqual(recorded.payload().contents.values[0], round(width, 6))
+                wait_until(lambda width=width: training_width_seen(round(width, 6), 1.0))
             read_state()
             self.assertLess(math.dist(latest, REFERENCE_Q), 1e-5)
             goal = list(REFERENCE_Q)
@@ -220,14 +237,15 @@ control_frequency_hz=200.0
             self.assertEqual(helper.returncode, 0, helper.stderr)
             self.assertTrue(json.loads(helper.stdout)["published"])
             wait_until(lambda: read_state() is not None and abs(latest[5] - goal[5]) < 0.0003)
-            def sent_goal_seen():
-                while (sample := sent_joints.receive()) is not None:
+            def goal_seen(subscriber):
+                while (sample := subscriber.receive()) is not None:
                     msg = sample.payload().contents
                     if msg.len == 6 and math.dist(msg.values[:6], goal) < 0.0003:
                         return msg.timestamp_us > 0
                 return False
 
-            wait_until(sent_goal_seen)
+            wait_until(lambda: goal_seen(sent_joints))
+            wait_until(lambda: goal_seen(training_joints))
             # Same production IK/cache receives an independently defined Nero Pose7.
             from rollio_device_piper.kinematics import PiperModel
 

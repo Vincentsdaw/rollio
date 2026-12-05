@@ -21,10 +21,10 @@ use rollio_bus::{
     EPISODE_EXTRA_PARAMS_SERVICE, EPISODE_LIFECYCLE_MAX_NODES, EPISODE_LIFECYCLE_MAX_PUBLISHERS,
     EPISODE_LIFECYCLE_MAX_SUBSCRIBERS, EPISODE_STATUS_SERVICE, EPISODE_STORED_SERVICE,
 };
-use rollio_types::config::{ProjectConfig, StorageBackend};
+use rollio_types::config::{EpisodeFormat, ProjectConfig, StorageBackend};
 use rollio_types::messages::{
     BackpressureEvent, ControlEvent, EpisodeCommand, EpisodeDropped, EpisodeExtraParamsRequest,
-    EpisodeExtraParamsResponse, EpisodeState, EpisodeStatus, EpisodeStored,
+    EpisodeExtraParamsResponse, EpisodeState, EpisodeStatus, EpisodeStored, TeleopGate,
 };
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use std::error::Error;
@@ -70,8 +70,8 @@ pub fn run(args: CollectArgs) -> Result<(), Box<dyn Error>> {
     if args.check_resume {
         match crate::dataset_resume::probe_resume(&config, &invocation_cwd)? {
             Some(hint) => println!(
-                "stored episodes: {}, next recording index: {}",
-                hint.prior_stored_episode_count, hint.next_episode_index
+                "stored episodes: {}, next dataset index: {}",
+                hint.prior_stored_episode_count, hint.next_dataset_index
             ),
             None => println!("no prior episodes"),
         }
@@ -167,14 +167,26 @@ fn run_with_config(
     let mut lifecycle = EpisodeLifecycle::default();
     if let Some(hint) = resume_hint {
         eprintln!(
-            "rollio: resuming dataset at episode_index {} ({} episodes already on disk)",
-            hint.next_episode_index, hint.prior_stored_episode_count
+            "rollio: resuming dataset at dataset_episode={} ({} episodes already on disk)",
+            hint.next_dataset_index, hint.prior_stored_episode_count
         );
         lifecycle
-            .resume_from_prior_recordings(hint.next_episode_index, hint.prior_stored_episode_count);
+            .resume_from_prior_recordings(hint.next_recording_index, hint.prior_stored_episode_count);
     }
     controller_ipc.publish_status(lifecycle.status(Instant::now()))?;
     let mut episode_progress = EpisodeProgress::new(&log_dir)?;
+    if config.storage.backend == StorageBackend::Local
+        && matches!(
+            config.episode.format,
+            EpisodeFormat::LeRobotV2_1 | EpisodeFormat::LeRobotV3_0
+        )
+    {
+        let dataset_root = crate::runtime_plan::resolve_invocation_relative_path(
+            &config.storage.output_path.clone().unwrap_or_default(),
+            invocation_cwd,
+        );
+        episode_progress.track_dataset(PathBuf::from(dataset_root))?;
+    }
     episode_progress.report(format!(
         "collection ready; dataset={} (recording starts only after Trigger)",
         crate::runtime_plan::resolve_invocation_relative_path(
@@ -455,8 +467,8 @@ fn run_collect_loop(
         controller_ipc.drain_episode_extra_param_requests(extra_params)?;
 
         let mut commands = controller_ipc.drain_episode_commands()?;
-        let (recording_permitted, cutoff_us) = controller_ipc.recording_permitted()?;
-        if !recording_permitted && lifecycle.state() == EpisodeState::Recording {
+        let (can_start_recording, cutoff_us) = controller_ipc.recording_permission()?;
+        if cutoff_us.is_some() && lifecycle.state() == EpisodeState::Recording {
             // End the recording, but never interpret the same queued X as Keep.
             commands.retain(|command| *command != EpisodeCommand::Trigger);
             commands.insert(0, EpisodeCommand::Stop);
@@ -471,7 +483,7 @@ fn run_collect_loop(
             now,
             &snapshot,
             |episode_index, snapshot| {
-                if !recording_permitted {
+                if !can_start_recording {
                     return Err("recording requires fresh following permits from all position-only control groups".into());
                 }
                 let prepared = controller_ipc.prepare_episode_extra_params(episode_index, snapshot);
@@ -549,7 +561,7 @@ fn apply_episode_dropped_events(start_blocked: &mut bool, events: &[EpisodeDropp
     let mut changed = false;
     for event in events {
         eprintln!(
-            "rollio: assembler dropped episode {} (reason={}); unblocking new recordings",
+            "rollio: assembler dropped recording_attempt={} (reason={}); unblocking new recordings",
             event.episode_index,
             event.reason.as_str()
         );
@@ -596,12 +608,14 @@ where
             let episode_index = lifecycle.next_episode_index();
             if let Err(error) = prepare_episode_extra_params(episode_index, extra_params) {
                 eprintln!(
-                    "rollio: episode start blocked; assembler did not accept extra params for episode {episode_index}: {error}"
+                    "rollio: episode start blocked; assembler did not accept extra params for recording_attempt={episode_index}: {error}"
                 );
                 continue;
             }
             if !extra_params.params.is_empty() {
-                eprintln!("rollio: episode metadata received; starting episode {episode_index}");
+                eprintln!(
+                    "rollio: episode metadata received; starting recording_attempt={episode_index}"
+                );
             }
         }
         let produced = lifecycle.handle_command(command, now);
@@ -621,26 +635,37 @@ where
     (events, status_changed)
 }
 
-// The same coordinator permit used by the motion routers gates new episodes.
-// Keep/Abort remain available while Disabled/Park; missing/stale heartbeats fail closed.
+// The coordinator's motion permit gates new episodes. A fresh A+B heartbeat
+// also allows an active episode to run through Park and Disabled.
 struct RecordingPermit {
-    subscriber: iceoryx2::port::subscriber::Subscriber<
-        ipc::Service,
-        rollio_types::messages::TeleopGate,
-        (),
-    >,
-    latest: std::cell::Cell<Option<rollio_types::messages::TeleopGate>>,
+    subscriber: iceoryx2::port::subscriber::Subscriber<ipc::Service, TeleopGate, ()>,
+    latest: std::cell::Cell<Option<TeleopGate>>,
     revoked_at: std::cell::Cell<Option<u64>>,
 }
 
-fn valid_recording_permit(gate: Option<rollio_types::messages::TeleopGate>, now_us: u64) -> bool {
-    gate.is_some_and(|gate| {
-        gate.engaged != 0
-            && gate.tracking_valid != 0
-            && gate.filter_valid != 0
-            && gate.timestamp_us <= now_us
-            && now_us - gate.timestamp_us <= 200_000
-    })
+const RECORDING_PERMIT_TIMEOUT_US: u64 = 200_000;
+
+fn recording_permission_for_gate(
+    gate: Option<TeleopGate>,
+    revoked_at: Option<u64>,
+    now_us: u64,
+) -> (bool, Option<u64>) {
+    let Some(gate) = gate else {
+        return (false, Some(now_us));
+    };
+    if gate.permits_recording_continuation() {
+        let expires_at = gate
+            .timestamp_us
+            .saturating_add(RECORDING_PERMIT_TIMEOUT_US);
+        if (gate.timestamp_us..=expires_at).contains(&now_us) {
+            return (gate.permits_motion(), None);
+        }
+        return (false, Some(expires_at.min(now_us)));
+    }
+    (
+        false,
+        Some(revoked_at.unwrap_or(gate.timestamp_us).min(now_us)),
+    )
 }
 
 struct ControllerIpc {
@@ -775,7 +800,7 @@ impl ControllerIpc {
             let name: ServiceName = topic.as_str().try_into()?;
             let service = node
                 .service_builder(&name)
-                .publish_subscribe::<rollio_types::messages::TeleopGate>()
+                .publish_subscribe::<TeleopGate>()
                 .subscriber_max_buffer_size(rollio_bus::STATE_BUFFER)
                 .history_size(rollio_bus::STATE_BUFFER)
                 .max_publishers(rollio_bus::STATE_MAX_PUBLISHERS)
@@ -802,20 +827,20 @@ impl ControllerIpc {
         })
     }
 
-    fn recording_permitted(&self) -> Result<(bool, Option<u64>), Box<dyn Error>> {
-        let mut permitted = true;
+    fn recording_permission(&self) -> Result<(bool, Option<u64>), Box<dyn Error>> {
+        let mut can_start = true;
         let mut cutoff: Option<u64> = None;
         for permit in &self.recording_permits {
             let mut revoked_in_drain = None;
             while let Some(sample) = permit.subscriber.receive()? {
                 let gate = *sample.payload();
-                if !gate.permits_motion() {
+                if !gate.permits_recording_continuation() {
                     let boundary = permit.revoked_at.get().unwrap_or(gate.timestamp_us);
                     permit.revoked_at.set(Some(boundary));
                     if permit
                         .latest
                         .get()
-                        .is_some_and(|previous| previous.permits_motion())
+                        .is_some_and(|previous| previous.permits_recording_continuation())
                     {
                         revoked_in_drain.get_or_insert(boundary);
                     }
@@ -824,30 +849,18 @@ impl ControllerIpc {
                 }
                 permit.latest.set(Some(gate));
             }
-            if let Some(boundary) = revoked_in_drain {
-                permitted = false;
-                cutoff = Some(cutoff.map_or(boundary, |old| old.min(boundary)));
-            }
             let now_us = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_micros() as u64;
-            let gate = permit.latest.get();
-            let valid = valid_recording_permit(gate, now_us);
-            permitted &= valid;
-            if !valid {
-                let boundary = gate
-                    .map_or(now_us, |gate| {
-                        if gate.permits_motion() {
-                            gate.timestamp_us.saturating_add(200_000)
-                        } else {
-                            permit.revoked_at.get().unwrap_or(gate.timestamp_us)
-                        }
-                    })
-                    .min(now_us);
+            let (allowed, gate_cutoff) =
+                recording_permission_for_gate(permit.latest.get(), permit.revoked_at.get(), now_us);
+            can_start &= allowed && revoked_in_drain.is_none();
+            for boundary in revoked_in_drain.into_iter().chain(gate_cutoff) {
+                let boundary = boundary.min(now_us);
                 cutoff = Some(cutoff.map_or(boundary, |old| old.min(boundary)));
             }
         }
-        Ok((permitted, cutoff))
+        Ok((can_start, cutoff))
     }
 
     fn drain_episode_commands(&self) -> Result<Vec<EpisodeCommand>, Box<dyn Error>> {
@@ -985,22 +998,63 @@ mod tests {
 
     #[test]
     fn recording_requires_fresh_valid_group_permits() {
-        use rollio_types::messages::TeleopGate;
-        let gate = TeleopGate {
-            timestamp_us: 1_000_000,
-            engaged: 1,
-            tracking_valid: 1,
-            filter_valid: 1,
-            ..TeleopGate::default()
-        };
-        assert!(valid_recording_permit(Some(gate), 1_050_000));
-        assert!(!valid_recording_permit(None, 1_050_000));
-        assert!(!valid_recording_permit(Some(gate), 1_200_001));
-        assert!(!valid_recording_permit(Some(gate), 999_999));
-        assert!(!valid_recording_permit(
-            Some(TeleopGate { engaged: 0, ..gate }),
-            1_050_000
+        let gate = Some(TeleopGate::group_permit(1_000_000, 1, true, false));
+        assert_eq!(
+            recording_permission_for_gate(gate, None, 1_050_000),
+            (true, None)
+        );
+        assert_eq!(
+            recording_permission_for_gate(None, None, 1_050_000),
+            (false, Some(1_050_000))
+        );
+        assert_eq!(
+            recording_permission_for_gate(gate, None, 1_200_001),
+            (false, Some(1_200_000))
+        );
+        assert_eq!(
+            recording_permission_for_gate(gate, None, 999_999),
+            (false, Some(999_999))
+        );
+    }
+
+    #[test]
+    fn operator_disable_allows_recording_to_continue_with_fresh_heartbeats() {
+        let operator = TeleopGate::group_permit(1_000_000, 1, false, true);
+        assert!(!operator.permits_motion());
+        assert_eq!(
+            recording_permission_for_gate(Some(operator), None, 1_050_000),
+            (false, None)
+        );
+        assert_eq!(
+            recording_permission_for_gate(Some(operator), None, 1_200_001),
+            (false, Some(1_200_000))
+        );
+
+        let fault = TeleopGate::group_permit(1_090_000, 2, false, false);
+        assert_eq!(
+            recording_permission_for_gate(Some(fault), Some(1_080_000), 1_100_000),
+            (false, Some(1_080_000))
+        );
+    }
+
+    #[test]
+    fn operator_park_permit_only_continues_an_existing_recording() {
+        let gate = TeleopGate::group_permit(1_000_000, 1, false, true);
+        let (can_start, cutoff) = recording_permission_for_gate(Some(gate), None, 1_050_000);
+        assert!(!can_start);
+        assert_eq!(cutoff, None);
+
+        let now = Instant::now();
+        let mut lifecycle = EpisodeLifecycle::default();
+        lifecycle.handle_command(EpisodeCommand::Trigger, now);
+        // Healthy continuation leaves the next X available to stop the episode.
+        assert!(matches!(
+            lifecycle
+                .handle_command(EpisodeCommand::Trigger, now)
+                .as_slice(),
+            [ControlEvent::RecordingStop { .. }]
         ));
+        assert_eq!(lifecycle.state(), EpisodeState::Pending);
     }
 
     #[test]
@@ -1326,6 +1380,7 @@ mod tests {
             &mut start_blocked,
             &[EpisodeStored {
                 episode_index: 0,
+                dataset_episode_index: 0,
                 output_path: FixedString256::new("./output"),
             }],
         );

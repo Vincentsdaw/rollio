@@ -302,10 +302,12 @@ fn episode_ready_roundtrip() {
 fn episode_stored_roundtrip() {
     let stored = EpisodeStored {
         episode_index: 9,
+        dataset_episode_index: 4,
         output_path: FixedString256::new("./output/pseudo-teleop"),
     };
     let roundtripped = unsafe { roundtrip(&stored) };
     assert_eq!(roundtripped.episode_index, 9);
+    assert_eq!(roundtripped.dataset_episode_index, 4);
     assert_eq!(roundtripped.output_path.as_str(), "./output/pseudo-teleop");
 }
 

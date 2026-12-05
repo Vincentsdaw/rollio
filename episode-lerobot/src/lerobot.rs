@@ -3,10 +3,11 @@
 //! This module owns the *lossy* conversion from the raw bus samples into a
 //! row-per-frame Parquet table that LeRobot tooling expects:
 //!
-//! * Row times are the **canonical** timeline `controller_start_us + i * 1e6 / fps`
+//! * Row times are the **canonical** timeline `training_start_us + i * 1e6 / fps`
 //!   for `i in 0..duration_us * fps / 1e6`. The Parquet `timestamp` column
-//!   holds seconds **relative to `controller_start_us`** starting at 0.0
+//!   holds seconds **relative to the training origin** starting at 0.0
 //!   (matching the LeRobot v2.1 convention).
+//!   Without aligned export, the training origin is controller_start_us.
 //! * Robot states / actions are sampled nearest-prior-or-equal at each row
 //!   instant.
 //!
@@ -19,7 +20,7 @@ use crate::dataset::{
     action_key, observation_key, sanitize_component, ActionSample, EpisodeAssemblyInput,
     ObservationSample,
 };
-use arrow_array::builder::{Float64Builder, ListBuilder};
+use arrow_array::builder::{Float32Builder, Float64Builder, ListBuilder};
 use arrow_array::{ArrayRef, BooleanArray, Float64Array, Int64Array, RecordBatch};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::ArrowWriter;
@@ -188,6 +189,11 @@ pub(crate) fn build_episode_rows(
                 action.value_len as usize,
             ));
         }
+        if config.lerobot.is_some() {
+            for value in &mut row {
+                *value = (*value as f32) as f64;
+            }
+        }
         action_rows.push(row);
     }
 
@@ -276,6 +282,48 @@ fn resize_values(values: &[f64], width: usize) -> Vec<f64> {
     resized
 }
 
+/// Explicit ordering avoids mixing auxiliary TCP/controller fields into state.
+pub(crate) fn training_state_rows(
+    config: &AssemblerRuntimeConfigV2,
+    rows: &LeRobotRows,
+) -> Vec<Vec<f64>> {
+    let Some(export) = &config.lerobot else {
+        return Vec::new();
+    };
+    (0..rows.row_count())
+        .map(|i| {
+            export
+                .state_fields
+                .iter()
+                .flat_map(|key| {
+                    rows.observation_columns[key][i]
+                        .iter()
+                        .map(|&x| (x as f32) as f64)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn training_state_names(config: &AssemblerRuntimeConfigV2) -> Vec<String> {
+    config
+        .lerobot
+        .as_ref()
+        .into_iter()
+        .flat_map(|export| &export.state_fields)
+        .flat_map(|key| {
+            let observation = config
+                .observations
+                .iter()
+                .find(|o| observation_key(&o.channel_id, o.state_kind) == *key)
+                .expect("training state fields validated before export");
+            observation_value_names(observation)
+                .into_iter()
+                .map(move |name| format!("{key}/{name}"))
+        })
+        .collect()
+}
+
 fn write_parquet(
     path: &Path,
     config: &AssemblerRuntimeConfigV2,
@@ -314,8 +362,19 @@ fn parquet_schema(config: &AssemblerRuntimeConfigV2) -> Schema {
         Field::new("index", DataType::Int64, false),
         Field::new("task_index", DataType::Int64, false),
         Field::new("done", DataType::Boolean, false),
-        Field::new("action", feature_list_data_type(), false),
+        Field::new(
+            "action",
+            if config.lerobot.is_some() {
+                float32_list_type()
+            } else {
+                feature_list_data_type()
+            },
+            false,
+        ),
     ];
+    if config.lerobot.is_some() {
+        fields.push(Field::new("observation.state", float32_list_type(), false));
+    }
     for observation in &config.observations {
         fields.push(Field::new(
             observation_feature_key(observation),
@@ -335,9 +394,18 @@ fn parquet_columns(config: &AssemblerRuntimeConfigV2, rows: &LeRobotRows) -> Vec
         Arc::new(Int64Array::from(rows.global_indices.clone())),
         Arc::new(Int64Array::from(rows.task_indices.clone())),
         Arc::new(BooleanArray::from(rows.done_flags.clone())),
-        Arc::new(build_list_array(&rows.action_rows)),
+        if config.lerobot.is_some() {
+            Arc::new(build_float32_list(&rows.action_rows)) as ArrayRef
+        } else {
+            Arc::new(build_list_array(&rows.action_rows)) as ArrayRef
+        },
     ];
 
+    if config.lerobot.is_some() {
+        arrays.push(Arc::new(build_float32_list(&training_state_rows(
+            config, rows,
+        ))));
+    }
     for observation in &config.observations {
         let key = observation_key(&observation.channel_id, observation.state_kind);
         let values = rows
@@ -348,6 +416,21 @@ fn parquet_columns(config: &AssemblerRuntimeConfigV2, rows: &LeRobotRows) -> Vec
     }
 
     arrays
+}
+
+fn float32_list_type() -> DataType {
+    DataType::List(Arc::new(Field::new("item", DataType::Float32, true)))
+}
+
+fn build_float32_list(rows: &[Vec<f64>]) -> arrow_array::ListArray {
+    let mut builder = ListBuilder::new(Float32Builder::new());
+    for row in rows {
+        for &value in row {
+            builder.values().append_value(value as f32);
+        }
+        builder.append(true);
+    }
+    builder.finish()
 }
 
 fn build_list_array(rows: &[Vec<f64>]) -> arrow_array::ListArray {
@@ -551,13 +634,30 @@ fn build_feature_map(config: &AssemblerRuntimeConfigV2) -> BTreeMap<String, Feat
     features.insert(
         "action".into(),
         FeatureSpec {
-            dtype: "float64".into(),
+            dtype: if config.lerobot.is_some() {
+                "float32"
+            } else {
+                "float64"
+            }
+            .into(),
             shape: vec![action_names.len()],
             names: Some(action_names),
             video_info: None,
         },
     );
 
+    if config.lerobot.is_some() {
+        let names = training_state_names(config);
+        features.insert(
+            "observation.state".into(),
+            FeatureSpec {
+                dtype: "float32".into(),
+                shape: vec![names.len()],
+                names: Some(names),
+                video_info: None,
+            },
+        );
+    }
     for observation in &config.observations {
         features.insert(
             observation_feature_key(observation),
@@ -720,6 +820,7 @@ mod tests {
 
     fn config_with_one_observation() -> AssemblerRuntimeConfigV2 {
         AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "lerobot-test".into(),
             format: EpisodeFormat::LeRobotV2_1,
             fps: 30,
@@ -744,7 +845,7 @@ mod tests {
     fn training_validation_rejects_missing_future_stale_and_invalid_actions() {
         let text = include_str!("../../config/xrobot-piper-dual.toml");
         let project: rollio_types::config::ProjectConfig = text.parse().unwrap();
-        let config = project.assembler_runtime_config_v2(text.into());
+        let mut config = project.assembler_runtime_config_v2(text.into());
         let mut episode = EpisodeAssemblyInput {
             episode_index: 0,
             start_time_us: 1_000_000,
@@ -776,10 +877,16 @@ mod tests {
             .to_string()
             .contains("no causal"));
         episode.action_samples.get_mut(&key).unwrap()[0].timestamp_us = 800_000;
+        // PiPER's training streams require fresh targets even during a hold.
         assert!(validate_training_actions(&config, &episode)
             .unwrap_err()
             .to_string()
             .contains("age"));
+        // Other configurations can explicitly keep the last actual sent target.
+        for action in &mut config.actions {
+            action.max_age_ms = None;
+        }
+        validate_training_actions(&config, &episode).unwrap();
         episode.action_samples.get_mut(&key).unwrap()[0].timestamp_us = 999_000;
         episode.action_samples.get_mut(&key).unwrap()[0].values[0] = f64::NAN;
         assert!(validate_training_actions(&config, &episode).is_err());

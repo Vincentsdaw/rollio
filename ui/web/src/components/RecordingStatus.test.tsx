@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { CollectHud } from "./CollectHud";
 import { RecordingStatus } from "./RecordingStatus";
 
 describe('prominent recording status', () => {
@@ -14,11 +15,28 @@ describe('prominent recording status', () => {
     expect(screen.getByText('待确认保存')).toBeTruthy();
     view.rerender(<RecordingStatus connected episode={episode} lifecycle={{type:'episode_kept',episode_index:0}} />);
     expect(screen.getByText(/已请求保存，等待存储完成/)).toBeTruthy();
-    view.rerender(<RecordingStatus connected episode={episode} lifecycle={{type:'episode_stored',episode_index:0,output_path:'/data/ep0'}} />);
+    view.rerender(<RecordingStatus connected episode={episode} lifecycle={{type:'episode_stored',episode_index:8,dataset_episode_index:0,output_path:'/data/ep0'}} />);
     expect(screen.getByText(/最近保存：第 0 集 · \/data\/ep0/)).toBeTruthy();
     view.rerender(<RecordingStatus connected={false} episode={{...episode,state:'recording'}} lifecycle={{type:'episode_stored',episode_index:0,output_path:'/data/ep0'}} />);
     expect(screen.getByText('等待录制状态')).toBeTruthy();
     expect(screen.queryByText('正在录制')).toBeNull();
     expect(screen.queryByText(/最近保存/)).toBeNull();
+  });
+
+  it("shows the saved filename and leaves discarded attempts unnumbered", () => {
+    const props = {
+      connected: true,
+      episode: { type: "episode_status", state: "idle", elapsed_ms: 0, episode_count: 5 } as const,
+      teleopStatus: [],
+      keyBindings: { triggerKey: "x", abortKey: "y" },
+    };
+    const view = render(<CollectHud {...props} lifecycle={{ type: "episode_discarded", episode_index: 7 }} />);
+    expect(screen.getByText("已丢弃本条录制")).toBeTruthy();
+    view.rerender(<CollectHud {...props} lifecycle={{ type: "episode_stored", episode_index: 8, dataset_episode_index: 4, output_path: "/data" }} />);
+    expect(screen.getByText("已保存 episode_000004")).toBeTruthy();
+    expect(screen.queryByText(/episode_00000[78]/)).toBeNull();
+    view.rerender(<CollectHud {...props} lifecycle={{ type: "episode_stored", episode_index: 8, output_path: "/data" }} />);
+    expect(screen.getByText("已保存")).toBeTruthy();
+    expect(screen.queryByText(/episode_000008/)).toBeNull();
   });
 });

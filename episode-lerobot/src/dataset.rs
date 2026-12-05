@@ -18,7 +18,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ObservationSample {
     pub timestamp_us: u64,
     pub values: Vec<f64>,
@@ -88,6 +88,38 @@ pub(crate) fn stage_episode(
 
     // 2. Per-channel raw Parquet (lossless; complete bus history).
     raw::write_episode_raw_dump(&staging_dir, config, episode)?;
+
+    if config.lerobot.is_some() {
+        let result = crate::alignment::preserve_sources(&staging_dir, config, episode)
+            .and_then(|sources| crate::alignment::export(&staging_dir, config, episode, &sources));
+        if let Err(error) = result {
+            let recovery = Path::new(&config.staging_dir)
+                .join("recovery")
+                .join(format!(
+                    "invalid_episode_{:06}_{}",
+                    episode.episode_index,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_nanos()
+                ));
+            fs::write(
+                staging_dir.join("validation_error.json"),
+                serde_json::to_vec_pretty(&serde_json::json!({
+                    "episode_index": episode.episode_index, "error": error.to_string(),
+                    "controller_start_us": episode.start_time_us,
+                    "controller_stop_us": episode.stop_time_us,
+                    "embedded_config_toml": config.embedded_config_toml,
+                }))?,
+            )?;
+            fs::create_dir_all(recovery.parent().unwrap())?;
+            fs::rename(&staging_dir, &recovery)?;
+            return Err(format!("{error}; raw/video recovery: {}", recovery.display()).into());
+        }
+        return Ok(StagedEpisode {
+            episode_index: episode.episode_index,
+            staging_dir,
+        });
+    }
 
     // A rejected recording remains available for diagnosis, outside the dataset.
     // Preserve raw samples AND videos before validating; never silently discard it.

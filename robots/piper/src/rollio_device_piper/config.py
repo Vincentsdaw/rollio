@@ -39,6 +39,7 @@ class MotionConfig:
     home_on_start: bool = False
     home_on_exit: bool = False
     record_sent_actions: bool = False
+    record_home_training_actions: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +194,7 @@ def _parse_motion(raw) -> MotionConfig | None:
         "home_on_start",
         "home_on_exit",
         "record_sent_actions",
+        "record_home_training_actions",
     }
     if unknown:
         raise ConfigError(f"unknown motion options: {sorted(unknown)}")
@@ -229,7 +231,14 @@ def _parse_motion(raw) -> MotionConfig | None:
     record = raw.get("record_sent_actions", False)
     if type(record) is not bool:
         raise ConfigError("motion.record_sent_actions must be a boolean")
-    return MotionConfig(report, controller, allow_enable, effort, width, *home_flags, record)
+    record_home = raw.get("record_home_training_actions", False)
+    if type(record_home) is not bool:
+        raise ConfigError("motion.record_home_training_actions must be a boolean")
+    if record_home and (not record or effort is None):
+        raise ConfigError("record_home_training_actions requires sent actions and gripper control")
+    return MotionConfig(
+        report, controller, allow_enable, effort, width, *home_flags, record, record_home
+    )
 
 
 def _required_string(data: dict[str, Any], key: str) -> str:

@@ -25,6 +25,28 @@ logic lives here instead of in the generic
 assembler's staging-slot semaphore (`staging_slots` in the `[assembler]`
 section) is the single source of backpressure for the local pipeline.
 
+### Saved episode numbering
+
+The serial storage worker allocates a dataset episode index only when an
+assembled, kept episode reaches storage. The first saved index is 0; later
+indices continue from the consecutive IDs in `meta/episodes.jsonl`. Discarded
+or assembly-rejected attempts do not consume saved numbers. Allocation reads
+disk again after restart. Historical datasets with gaps need a separate
+normalized copy before recording can resume.
+
+This allocation updates data/video/raw paths (including chunk directories),
+Parquet `episode_index`, episode metadata and statistics together. Global
+`index`/`global_index` remain continuous across saved rows. Robot samples, video
+bytes and timestamps are preserved. Existing destination files are rejected
+before staging is changed, rather than overwritten.
+
+IPC recording-attempt IDs remain unique within the collection session so late
+camera packets/EOS cannot be mistaken for a new recording after discard.
+`EpisodeStored.episode_index` acknowledges the original attempt, and
+`meta/episodes.jsonl.controller_episode_index` records it for log correlation.
+The console uses `EpisodeStored.dataset_episode_index` for the saved filename.
+That index also appears in the training rows and in logs as `dataset_episode`.
+
 ### Subcommands
 
 Only **`run`** with **`StorageRuntimeConfig`** via **`--config`** or

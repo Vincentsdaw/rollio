@@ -207,6 +207,7 @@ export interface EpisodeReadyMessage {
 export interface EpisodeStoredMessage {
   type: "episode_stored";
   episode_index: number;
+  dataset_episode_index?: number;
   output_path: string;
 }
 
@@ -656,7 +657,11 @@ export function parseJsonMessage(text: string): JsonWsMessage | null {
       return obj as EpisodeReadyMessage;
     }
     if (obj && obj.type === "episode_stored") {
-      return obj as EpisodeStoredMessage;
+      return Number.isSafeInteger(obj.episode_index) && obj.episode_index >= 0
+        && (obj.dataset_episode_index === undefined
+          || (Number.isSafeInteger(obj.dataset_episode_index) && obj.dataset_episode_index >= 0))
+        && typeof obj.output_path === "string"
+        ? obj as EpisodeStoredMessage : null;
     }
     if (obj && (obj.type === "episode_kept" || obj.type === "episode_discarded")) {
       return Number.isSafeInteger(obj.episode_index) && obj.episode_index >= 0

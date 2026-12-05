@@ -63,6 +63,32 @@ class AlignmentTests(unittest.TestCase):
                 pq.write_table(pa.table(data), target)
                 self.assertFalse(alignment.check(root, 0)["passed"])
 
+    def test_trimmed_training_origin_and_float32_actions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root, [6, 6])
+            (root / "meta/episodes.jsonl").write_text(
+                json.dumps(
+                    {
+                        "episode_index": 0,
+                        "controller_start_us": 1000000,
+                        "controller_stop_us": 1101000,
+                        "training_start_us": 1034000,
+                    }
+                )
+                + "\n"
+            )
+            for path in (root / "raw/chunk-000/episode_000000").glob("*.parquet"):
+                data = pq.read_table(path).to_pydict()
+                data["timestamp_us_rel"] = [t + 34000 for t in data["timestamp_us_rel"]]
+                pq.write_table(pa.table(data), path)
+            self.assertTrue(alignment.check(root, 0)["passed"])
+        rounded = alignment.struct.unpack("f", alignment.struct.pack("f", 0.123456789))[0]
+        metrics, _ = alignment.compare_stream(
+            [0], [[0.123456789]], [[rounded]], [0], 1, 100, "float32"
+        )
+        self.assertEqual(metrics["row_value_mismatch"], 0)
+
     def test_missing_prior_and_stale_feedback_are_detected(self):
         metrics, _ = alignment.compare_stream([1000], [[1.0]], [[1.0], [1.0]], [0, 100000], 1, 15)
         self.assertEqual(metrics["frames_without_prior"], 1)
@@ -178,7 +204,9 @@ class AlignmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             info = self.fixture(root, [6, 6])
-            info["video_path"] = "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
+            info["video_path"] = (
+                "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
+            )
             paths = []
             for name, color in (
                 ("wrist_left", "red"),

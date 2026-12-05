@@ -58,7 +58,7 @@ describe("read-only console camera monitor",()=>{
     act(()=>{control.sockets[0].emitMessage(JSON.stringify({type:'episode_status',state:'recording',elapsed_ms:4500,episode_count:3}));vi.advanceTimersByTime(20);});
     expect(screen.getByText('正在录制')).toBeTruthy();
     expect(screen.getByText('4.5 s')).toBeTruthy();
-    act(()=>{control.sockets[0].emitMessage(JSON.stringify({type:'episode_stored',episode_index:2,output_path:'/output/episode_2'}));vi.advanceTimersByTime(20);});
+    act(()=>{control.sockets[0].emitMessage(JSON.stringify({type:'episode_stored',episode_index:8,dataset_episode_index:2,output_path:'/output/episode_2'}));vi.advanceTimersByTime(20);});
     expect(screen.getByText(/最近保存：第 2 集/)).toBeTruthy();
     act(()=>control.sockets[0].close());
     expect(screen.getByText('等待录制状态')).toBeTruthy();
@@ -75,10 +75,10 @@ describe("read-only console camera monitor",()=>{
     expect(screen.queryByText(/最近保存：/)).toBeNull();
     emit({type:'episode_ready',episode_index:0});
     expect(screen.getByText(/数据已整理，等待存储完成/)).toBeTruthy();
-    emit({type:'episode_stored',episode_index:0,output_path:'/output/episode_0'});
+    emit({type:'episode_stored',episode_index:3,dataset_episode_index:0,output_path:'/output/episode_0'});
     expect(screen.getByText(/最近保存：第 0 集/)).toBeTruthy();
     emit({type:'episode_discarded',episode_index:1});
-    expect(screen.getByText('第 1 集：已丢弃')).toBeTruthy();
+    expect(screen.getByText('已丢弃本条录制')).toBeTruthy();
     expect(control.sockets[0].sent).toEqual([]);
   });
   it("reconnect waits for new recording and outcome messages",()=>{

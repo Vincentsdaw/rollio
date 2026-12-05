@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from rollio_device_piper.command_runtime import ArmCommandRuntime, run_motion_device
 from rollio_device_piper.config import ChannelConfig, parse_runtime_config
-from rollio_device_piper.ipc.types import JointVector15, Pose7
+from rollio_device_piper.ipc.types import JointVector15, ParallelVector2, Pose7
 from rollio_device_piper.motion import JointLimits, MotionError
 from rollio_device_piper.targets import JointTarget, PoseTarget
 from test_joint_control import FakeStop
@@ -52,7 +52,9 @@ class FakeMotionIpc:
         self.shutdown = False
         self.on_publish = lambda mode: None
 
-    def poll_mode_change(self):
+    def poll_mode_change(self, channel="arm"):
+        if channel == "gripper":
+            return None
         latest = self.modes[-1] if self.modes else None
         self.modes.clear()
         return latest
@@ -165,6 +167,58 @@ class CommandRuntimeTests(unittest.TestCase):
         self.assertEqual(self.backend.calls.count(("js_mode",)), 1)
         self.assertNotIn(("stop",), self.backend.calls)
         self.assertIn(5, self.ipc.reported)
+
+    def test_training_samples_cover_operator_park_and_retained_home(self):
+        self.runtime.config = replace(
+            self.runtime.config,
+            motion=replace(
+                self.runtime.config.motion,
+                record_sent_actions=True,
+                record_home_training_actions=True,
+                gripper_effort_nm=1.0,
+            ),
+        )
+        self.runtime.gripper_stroke = 0.10
+        self.runtime.gripper_requested = True
+        self.backend.send_gripper_width = Mock()
+        self.backend.disable_gripper = Mock()
+        self.ipc.poll_gripper_target = lambda: ParallelVector2.from_values(self.stamp(), [0.04])
+        self.ipc.publish_sent_width = Mock()
+        self.ipc.publish_sent_joints = Mock()
+        self.ipc.publish_training_gripper = Mock()
+        actions = []
+        self.ipc.publish_training_actions = lambda *row: actions.append((self.ipc.arm_mode, *row))
+        parked_at = None
+
+        def tick():
+            nonlocal parked_at
+            if self.ipc.arm_mode == 3 and self.stop.now > 0.3:
+                self.ipc.modes = [5]
+            if self.ipc.arm_mode == 0 and 5 in self.ipc.reported:
+                if parked_at is None:
+                    parked_at = self.stop.now
+                if self.stop.now - parked_at >= 0.25:
+                    self.stop.set()
+
+        self.stop.on_wait = tick
+        self.runtime.run()
+        self.backend.disable_gripper.assert_called_once_with()
+        following = [row for row in actions if row[0] == 3 and row[4]]
+        park = [row for row in actions if row[0] == 5]
+        hold = [row for row in actions if row[0] == 0 and row[1] > park[-1][1]]
+        self.assertTrue(following)
+        self.assertNotEqual(park[0][2], (0.0,) * 6)
+        self.assertEqual(park[-1][2], (0.0,) * 6)
+        self.assertTrue(all(row[3:] == (0.04, False) for row in park + hold))
+        self.assertGreater(len(hold), 5)
+        self.assertTrue(all(row[2] == (0.0,) * 6 for row in hold))
+        action_gaps = (b[1] - a[1] for a, b in itertools.pairwise(following + park + hold))
+        self.assertLess(max(action_gaps), 100_000)
+        self.assertLess(self.ipc.publish_sent_joints.call_args.args[0], hold[0][1])
+        self.assertLess(self.ipc.publish_sent_width.call_args.args[0], park[0][1])
+        disabled_at, width, active = self.ipc.publish_training_gripper.call_args.args
+        self.assertLessEqual(disabled_at, park[0][1])
+        self.assertEqual((width, active), (0.04, False))
 
     def test_park_at_startup_never_moves(self):
         self.runtime.requested_mode = 0
