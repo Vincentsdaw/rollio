@@ -2162,6 +2162,7 @@ fn direct_joint_requires_two_sided_whitelist() {
 #[test]
 fn assembler_runtime_v2_sensors_round_trip() {
     let original = AssemblerRuntimeConfigV2 {
+        lerobot: None,
         process_id: "assembler-mcap".into(),
         format: EpisodeFormat::Mcap,
         fps: 30,
@@ -2218,6 +2219,7 @@ fn assembler_runtime_v2_sensors_round_trip() {
 #[test]
 fn assembler_runtime_v2_validate_rejects_empty_sensor_topic() {
     let config = AssemblerRuntimeConfigV2 {
+        lerobot: None,
         process_id: "assembler-mcap".into(),
         format: EpisodeFormat::Mcap,
         fps: 30,
@@ -2259,6 +2261,7 @@ fn assembler_runtime_v2_sensor_only_session_validates() {
     // Sensor-only sessions (cora imu/tactile/gripper, no camera) are valid:
     // the runtime EOS gate tolerates zero cameras, so validate must not reject.
     let config = AssemblerRuntimeConfigV2 {
+        lerobot: None,
         process_id: "assembler-mcap".into(),
         format: EpisodeFormat::Mcap,
         fps: 30,
@@ -2285,6 +2288,7 @@ fn assembler_runtime_v2_sensor_only_session_validates() {
 fn assembler_runtime_v2_validate_rejects_nothing_to_record() {
     // No cameras, sensors, or actions: nothing to record, must be rejected.
     let config = AssemblerRuntimeConfigV2 {
+        lerobot: None,
         process_id: "assembler-mcap".into(),
         format: EpisodeFormat::Mcap,
         fps: 30,
@@ -2405,4 +2409,35 @@ enabled = true
     parse("role = \"bogus\"")
         .validate()
         .expect_err("unrecognized role must not exempt empty publish_sensors");
+}
+
+#[test]
+fn aligned_piper_export_configuration_is_explicit_and_validated() {
+    let text = include_str!("../../config/xrobot-piper-dual.toml");
+    let project: ProjectConfig = text.parse().unwrap();
+    let mut runtime = project.assembler_runtime_config_v2(text.into());
+    runtime.validate().unwrap();
+    assert_eq!(
+        runtime.actions.iter().filter(|action| action.training)
+            .map(|action| action.value_len).sum::<u32>(),
+        16
+    );
+    let options = runtime.lerobot.as_mut().unwrap();
+    assert_eq!(
+        options.state_fields,
+        vec![
+            "piper_left/arm/joint_position",
+            "piper_left/gripper/parallel_position",
+            "piper_right/arm/joint_position",
+            "piper_right/gripper/parallel_position"
+        ]
+    );
+    options
+        .state_fields
+        .push("nonexistent/arm/joint_position".into());
+    assert!(runtime
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("unknown training state"));
 }

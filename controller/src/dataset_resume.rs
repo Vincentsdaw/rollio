@@ -137,7 +137,7 @@ fn normalize_embedded_toml(s: &str) -> String {
     s.trim().replace("\r\n", "\n")
 }
 
-fn lerobot_resume_hint_if_episodes_exist(
+pub(crate) fn lerobot_resume_hint_if_episodes_exist(
     root: &Path,
 ) -> Result<Option<DatasetResumeHint>, Box<dyn std::error::Error>> {
     let episodes_path = root.join("meta/episodes.jsonl");

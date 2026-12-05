@@ -148,6 +148,16 @@ class JSControllerTests(unittest.TestCase):
         self.assertFalse(result["arrival_verified"])
         self.assertNotIn(("stop",), self.backend.calls)
 
+    def test_home_records_each_actual_sent_target_once(self):
+        recorded = []
+        self.controller.on_position_command_sent = recorded.append
+        self.controller.return_home(self.limits, (0,) * 6, self.stop, takeover=True)
+        sent = [call[1] for call in self.backend.calls if call[0] == "send"]
+        self.assertGreater(len(sent), 200)
+        self.assertEqual(recorded, sent)
+        self.assertEqual(recorded[-1], (0,) * 6)
+        self.assertTrue(any(q != recorded[0] for q in recorded))
+
     def test_home_still_stops_on_feedback_mode_and_cancel_faults(self):
         for fault in ("feedback", "mode", "enabled", "cancel"):
             stop = FakeStop()

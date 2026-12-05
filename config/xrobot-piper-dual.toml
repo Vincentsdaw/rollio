@@ -7,6 +7,12 @@ mode = "teleop"
 format = "lerobot-v2.1"
 fps = 30
 
+# Causal resampling to one shared training timeline; source data remains in raw/.
+[episode.lerobot]
+state_fields = ["piper_left/arm/joint_position", "piper_left/gripper/parallel_position", "piper_right/arm/joint_position", "piper_right/gripper/parallel_position"]
+camera_max_age_ms = 80
+state_max_age_ms = 100
+
 [visualizer]
 port = 19090
 
@@ -171,9 +177,9 @@ backend = "cpu"
 name = "third_person"
 driver = "v4l2"
 executable = "target/debug/rollio-device-v4l2"
-# LRCP IMX586 (USB 1c45:6200), stable capture path confirmed on the test host.
-# Confirm this by-id path on the target host; another unit may have a different identity.
-id = "/dev/v4l/by-id/usb-RXSX_Technology_Co.__Ltd._LRCP_imx586_RXSX-video-index0"
+# LRCP IMX586 (USB 1c45:6200), capture node confirmed by v4l2-ctl.
+# USB reconnects may renumber /dev/videoN; replace with its /dev/v4l/by-id path when available.
+id = "/dev/v4l/by-id/usb-HHWei_Technology_Co.__Ltd._USB_48W_Camera_HHW001-video-index0"
 bus_root = "third_person"
 
 [[devices.channels]]
@@ -202,6 +208,8 @@ members = [
   { device = "piper_right", channel_type = "gripper", disabled_settle_ms = 3000 },
 ]
 
+# Sent actions are event records: retain the last actual target through operator
+# Park/Disabled holds. Home publishes its actual sent joint targets as well.
 [[pairings]]
 leader_device = "xrobot"
 leader_channel_type = "left_controller"
@@ -283,4 +291,4 @@ staging_dir = "/dev/shm/rollio-xrobot-piper-dual"
 
 [storage]
 backend = "local"
-output_path = "./output/xrobot-piper-dual-v21"
+output_path = "./output/xrobot-piper-dual-v21-home-aligned"

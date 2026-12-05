@@ -40,12 +40,41 @@ pub enum CollectionMode {
 // Episode
 // ---------------------------------------------------------------------------
 
+/// Opt-in aligned LeRobot export. Field order is the training state order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeRobotExportConfig {
+    pub state_fields: Vec<String>,
+    pub camera_max_age_ms: u64,
+    pub state_max_age_ms: u64,
+}
+
+impl LeRobotExportConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let unique: HashSet<_> = self.state_fields.iter().collect();
+        if self.state_fields.is_empty()
+            || unique.len() != self.state_fields.len()
+            || self.state_fields.iter().any(|s| s.trim().is_empty())
+            || self.camera_max_age_ms == 0
+            || self.state_max_age_ms == 0
+        {
+            return Err(ConfigError::Validation(
+                "lerobot export requires unique nonempty state_fields and positive age limits"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EpisodeConfig {
     pub format: EpisodeFormat,
     pub fps: u32,
     #[serde(default = "default_chunk_size")]
     pub chunk_size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lerobot: Option<LeRobotExportConfig>,
 }
 
 fn default_chunk_size() -> u32 {
@@ -58,12 +87,21 @@ impl Default for EpisodeConfig {
             format: EpisodeFormat::default(),
             fps: 30,
             chunk_size: default_chunk_size(),
+            lerobot: None,
         }
     }
 }
 
 impl EpisodeConfig {
     fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(export) = &self.lerobot {
+            export.validate()?;
+            if self.format != EpisodeFormat::LeRobotV2_1 {
+                return Err(ConfigError::Validation(
+                    "episode.lerobot requires lerobot-v2.1".into(),
+                ));
+            }
+        }
         if self.fps == 0 || self.fps > 1000 {
             return Err(ConfigError::Validation(format!(
                 "episode: fps must be 1..1000, got {}",
@@ -4448,6 +4486,8 @@ pub struct AssemblerSensorRuntimeConfigV2 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssemblerRuntimeConfigV2 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lerobot: Option<LeRobotExportConfig>,
     pub process_id: String,
     pub format: EpisodeFormat,
     pub fps: u32,
@@ -4480,6 +4520,31 @@ impl AssemblerRuntimeConfigV2 {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(export) = &self.lerobot {
+            export.validate()?;
+            if self.format != EpisodeFormat::LeRobotV2_1 {
+                return Err(ConfigError::Validation(
+                    "aligned export requires lerobot-v2.1".into(),
+                ));
+            }
+            for field in &export.state_fields {
+                if !self
+                    .observations
+                    .iter()
+                    .any(|o| format!("{}/{}", o.channel_id, o.state_kind.topic_suffix()) == *field)
+                {
+                    return Err(ConfigError::Validation(format!(
+                        "unknown training state field: {field}"
+                    )));
+                }
+            }
+            if self.cameras.iter().any(|c| c.codec == EncoderCodec::Rvl) {
+                return Err(ConfigError::Validation(
+                    "aligned RGB export does not support RVL depth streams".into(),
+                ));
+            }
+        }
+
         if self.process_id.trim().is_empty() || self.staging_dir.trim().is_empty() {
             return Err(ConfigError::Validation(
                 "assembler runtime v2: process_id and staging_dir must not be empty".into(),
@@ -5632,6 +5697,7 @@ impl ProjectConfig {
             })
             .collect();
         AssemblerRuntimeConfigV2 {
+            lerobot: self.episode.lerobot.clone(),
             process_id: assembler_process_id_for_format(self.episode.format),
             format: self.episode.format,
             fps: self.episode.fps,

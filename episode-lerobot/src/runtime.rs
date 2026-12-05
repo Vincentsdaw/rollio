@@ -1310,6 +1310,7 @@ mod tests {
 
     fn manager_with_slots(staging_slots: u32) -> EpisodeManager {
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "episode-lerobot-test".into(),
             format: EpisodeFormat::LeRobotV2_1,
             fps: 30,
@@ -1349,6 +1350,11 @@ mod tests {
         let text = include_str!("../../config/xrobot-piper-dual.toml");
         let project: rollio_types::config::ProjectConfig = text.parse().unwrap();
         let mut config = project.assembler_runtime_config_v2(text.into());
+        config.lerobot = None;
+        // This rejection/recovery case explicitly opts into a bounded action age.
+        for action in config.actions.iter_mut().filter(|action| action.training) {
+            action.max_age_ms = Some(100);
+        }
         // Small synthetic frames test the same assembler/muxer without hardware.
         for camera in &mut config.cameras {
             camera.width = 64;
@@ -1562,17 +1568,18 @@ mod tests {
         };
         let rows = crate::lerobot::build_episode_rows(&config, &episode);
         assert_eq!(rows.row_count(), 24);
+        let width = f64::from(0.04_f32);
         // The first row uses the real causal samples from before RecordingStart.
         assert_eq!(
             rows.action_rows[0],
-            [vec![2.0; 6], vec![0.04, 1.0], vec![7.0; 6], vec![0.04, 1.0]].concat()
+            [vec![2.0; 6], vec![width, 1.0], vec![7.0; 6], vec![width, 1.0]].concat()
         );
         assert!(rows.action_rows[10][0] > 0.0 && rows.action_rows[10][0] < 2.0);
         assert_eq!(rows.action_rows[10][7], 0.0);
         assert_eq!(rows.action_rows[10][15], 0.0);
         assert_eq!(
             rows.action_rows[23],
-            [vec![0.0; 6], vec![0.04, 0.0], vec![0.0; 6], vec![0.04, 0.0]].concat()
+            [vec![0.0; 6], vec![width, 0.0], vec![0.0; 6], vec![width, 0.0]].concat()
         );
         assert_eq!(
             rows.observation_columns["piper_left/arm/joint_position"][0],
@@ -1588,6 +1595,7 @@ mod tests {
             unix_timestamp_us()
         ));
         let mut export = config;
+        export.lerobot = None;
         export.staging_dir = dir.to_string_lossy().into_owned();
         let staged = stage_episode(&export, &episode).unwrap();
         assert!(staged
