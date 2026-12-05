@@ -70,8 +70,8 @@ pub fn run(args: CollectArgs) -> Result<(), Box<dyn Error>> {
     if args.check_resume {
         match crate::dataset_resume::probe_resume(&config, &invocation_cwd)? {
             Some(hint) => println!(
-                "stored episodes: {}, next recording index: {}",
-                hint.prior_stored_episode_count, hint.next_episode_index
+                "stored episodes: {}, next dataset index: {}",
+                hint.prior_stored_episode_count, hint.next_dataset_index
             ),
             None => println!("no prior episodes"),
         }
@@ -167,11 +167,11 @@ fn run_with_config(
     let mut lifecycle = EpisodeLifecycle::default();
     if let Some(hint) = resume_hint {
         eprintln!(
-            "rollio: resuming dataset at episode_index {} ({} episodes already on disk)",
-            hint.next_episode_index, hint.prior_stored_episode_count
+            "rollio: resuming dataset at dataset_episode={} ({} episodes already on disk)",
+            hint.next_dataset_index, hint.prior_stored_episode_count
         );
         lifecycle
-            .resume_from_prior_recordings(hint.next_episode_index, hint.prior_stored_episode_count);
+            .resume_from_prior_recordings(hint.next_recording_index, hint.prior_stored_episode_count);
     }
     controller_ipc.publish_status(lifecycle.status(Instant::now()))?;
     let mut episode_progress = EpisodeProgress::new(&log_dir)?;
@@ -1380,6 +1380,7 @@ mod tests {
             &mut start_blocked,
             &[EpisodeStored {
                 episode_index: 0,
+                dataset_episode_index: 0,
                 output_path: FixedString256::new("./output"),
             }],
         );

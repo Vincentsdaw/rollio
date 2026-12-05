@@ -207,6 +207,7 @@ pub fn run_with_config(config: StorageRuntimeConfig) -> Result<(), Box<dyn Error
                 } => {
                     stored_publisher.send_copy(EpisodeStored {
                         episode_index,
+                        dataset_episode_index: episode_index,
                         output_path: FixedString256::new(&output_path),
                     })?;
                 }

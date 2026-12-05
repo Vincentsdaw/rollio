@@ -51,6 +51,17 @@ class EpisodeUndoTests(unittest.TestCase):
                f"rollio: timestamp_us=85 [SAVED] episode=5 output={self.root}\n")
         self.receipt = last_save_receipt(log)
 
+    def test_new_receipt_matches_recording_attempt_and_final_dataset_index(self):
+        log = ("rollio: timestamp_us=52 [RECORDING] dataset_episode=2 recording_attempt=5 start_us=50; X stops recording\n"
+               "rollio: timestamp_us=60 [RECORDING] dataset_episode=2 recording_attempt=6 start_us=59; X stops recording\n"
+               f"rollio: timestamp_us=85 [SAVED] dataset_episode=1 recording_attempt=5 output={self.root}\n")
+        receipt = last_save_receipt(log)
+        self.assertEqual((receipt["recording_index"], receipt["dataset_index"], receipt["start_us"]), (5, 1, 50))
+        with self.assertRaisesRegex(ValueError, "最新一集已变化"):
+            discard_last_episode(self.root, {**receipt, "dataset_index": 2}, self.session)
+        result = discard_last_episode(self.root, receipt, self.session)
+        self.assertEqual((result["episode"], result["remaining"]), (1, 1))
+
     def test_moves_only_latest_episode_and_preserves_recovery_copy(self):
         result = discard_last_episode(self.root, self.receipt, self.session)
         self.assertEqual((result["episode"], result["remaining"]), (1, 1))

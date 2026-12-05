@@ -1647,7 +1647,10 @@ pub struct EpisodeReady {
 #[type_name("EpisodeStored")]
 #[repr(C)]
 pub struct EpisodeStored {
+    /// Recording attempt ID used to correlate IPC messages.
     pub episode_index: u32,
+    /// Final ID assigned by storage. Discarded recordings do not consume it.
+    pub dataset_episode_index: u32,
     pub output_path: FixedString256,
 }
 

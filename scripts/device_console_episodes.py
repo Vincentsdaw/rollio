@@ -16,18 +16,27 @@ METADATA = ("meta/episodes.jsonl", "meta/episodes_stats.jsonl", "meta/info.json"
 
 
 def last_save_receipt(log):
-    saved = list(re.finditer(r"(?m)^rollio: timestamp_us=(\d+) \[SAVED\] episode=(\d+) output=(.+)$", log))
+    saved = list(re.finditer(
+        r"(?m)^rollio: timestamp_us=(?P<id>\d+) \[SAVED\] "
+        r"(?:dataset_episode=(?P<dataset>\d+) recording_attempt=|episode=)"
+        r"(?P<attempt>\d+) output=(?P<output>.+)$", log,
+    ))
     if not saved:
         return None
     receipt = saved[-1]
-    recording = int(receipt[2])
+    recording = int(receipt["attempt"])
     start = list(re.finditer(
-        rf"(?m)^rollio: timestamp_us=\d+ \[RECORDING\] episode={recording} start_us=(\d+);",
+        rf"(?m)^rollio: timestamp_us=\d+ \[RECORDING\] "
+        rf"(?:dataset_episode=(?:\d+|unknown) recording_attempt=|episode=){recording} start_us=(\d+);",
         log[:receipt.start()],
     ))
     if not start:
         return None
-    return {"id": receipt[1], "recording_index": recording, "start_us": int(start[-1][1]), "output": receipt[3]}
+    result = {"id": receipt["id"], "recording_index": recording,
+              "start_us": int(start[-1][1]), "output": receipt["output"]}
+    if receipt["dataset"] is not None:
+        result["dataset_index"] = int(receipt["dataset"])
+    return result
 
 
 def replace_bytes(path, content):
@@ -139,7 +148,9 @@ def discard_last_episode(root, receipt, writer_session=None):
             raise ValueError("数据集索引与当前撤销规则不匹配，请先检查元数据。")
         latest = episodes[-1]
         episode = latest["episode_index"]
-        if (latest.get("recording_episode_index", episode) != receipt["recording_index"]
+        recording = latest.get("recording_episode_index", latest.get("controller_episode_index", episode))
+        if (receipt.get("dataset_index", episode) != episode
+                or recording != receipt["recording_index"]
                 or latest.get("controller_start_us") != receipt["start_us"]):
             raise ValueError("数据集的最新一集已变化，请以最新保存回执为准。")
         artifacts, video_count = episode_artifacts(root, info, episode)

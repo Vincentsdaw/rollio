@@ -42,11 +42,10 @@ before staging is changed, rather than overwritten.
 
 IPC recording-attempt IDs remain unique within the collection session so late
 camera packets/EOS cannot be mistaken for a new recording after discard.
-`EpisodeStored.episode_index` still acknowledges that original attempt, and
+`EpisodeStored.episode_index` acknowledges the original attempt, and
 `meta/episodes.jsonl.controller_episode_index` records it for log correlation.
-Storage logs show `recording_attempt=... dataset_episode=...`; on-disk filenames
-and training rows use the latter. This change targets local LeRobot storage;
-the MCAP mover and other backends are unchanged. Training video timing and observation features come from the assembler.
+The console uses `EpisodeStored.dataset_episode_index` for the saved filename.
+That index also appears in the training rows and in logs as `dataset_episode`.
 
 ### Subcommands
 

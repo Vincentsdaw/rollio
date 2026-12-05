@@ -104,9 +104,12 @@ impl EpisodeProgress {
                 controller_ts_us,
             } => {
                 self.prepare_dataset_episode(episode_index);
+                let mut label = self.episode_label(episode_index);
+                if self.dataset.is_some() {
+                    label.push_str(&format!(" recording_attempt={episode_index}"));
+                }
                 self.report(format!(
-                    "[RECORDING] {} start_us={controller_ts_us}; X stops recording",
-                    self.episode_label(episode_index)
+                    "[RECORDING] {label} start_us={controller_ts_us}; X stops recording"
                 ));
             }
             ControlEvent::RecordingStop {
@@ -138,28 +141,21 @@ impl EpisodeProgress {
 
     pub(crate) fn stored(&mut self, event: &EpisodeStored) {
         self.awaiting.remove(&event.episode_index);
-        if let Some(dataset) = &mut self.dataset {
-            // Use storage's persisted mapping, rather than interpreting the receipt's
-            // IPC attempt ID as a saved ID. Last match wins across session restarts.
-            match stored_dataset_index(Path::new(event.output_path.as_str()), event.episode_index) {
-                Ok(Some(index)) => {
-                    dataset.attempts.insert(event.episode_index, index);
-                    dataset.next_index = index.saturating_add(1);
-                }
-                Ok(None) => self.report("WARNING storage receipt has no dataset episode mapping"),
-                Err(error) => self.report(format!(
-                    "WARNING cannot read saved episode mapping: {error}"
-                )),
+        let label = match &mut self.dataset {
+            Some(dataset) => {
+                dataset.attempts.remove(&event.episode_index);
+                dataset.next_index = event.dataset_episode_index.saturating_add(1);
+                format!(
+                    "dataset_episode={} recording_attempt={}",
+                    event.dataset_episode_index, event.episode_index
+                )
             }
-        }
+            None => format!("episode={}", event.dataset_episode_index),
+        };
         self.report(format!(
-            "[SAVED] {} output={}",
-            self.episode_label(event.episode_index),
+            "[SAVED] {label} output={}",
             event.output_path.as_str()
         ));
-        if let Some(dataset) = &mut self.dataset {
-            dataset.attempts.remove(&event.episode_index);
-        }
     }
 
     pub(crate) fn dropped(&mut self, event: &EpisodeDropped) {
@@ -200,29 +196,8 @@ fn next_dataset_index(root: &Path) -> Result<u32, Box<dyn std::error::Error>> {
     }
     Ok(
         crate::dataset_resume::lerobot_resume_hint_if_episodes_exist(root)?
-            .map_or(0, |hint| hint.next_episode_index),
+            .map_or(0, |hint| hint.next_dataset_index),
     )
-}
-
-fn stored_dataset_index(
-    root: &Path,
-    attempt: u32,
-) -> Result<Option<u32>, Box<dyn std::error::Error>> {
-    let text = fs::read_to_string(root.join("meta/episodes.jsonl"))?;
-    for line in text.lines().rev().filter(|line| !line.trim().is_empty()) {
-        let value: serde_json::Value = serde_json::from_str(line)?;
-        let recording_index = value["controller_episode_index"]
-            .as_u64()
-            .or_else(|| value["recording_episode_index"].as_u64());
-        if recording_index == Some(u64::from(attempt)) {
-            return Ok(Some(u32::try_from(
-                value["episode_index"]
-                    .as_u64()
-                    .ok_or("invalid saved episode_index")?,
-            )?));
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]
@@ -299,6 +274,7 @@ mod tests {
         persist(&root, 3, 0);
         feedback.stored(&EpisodeStored {
             episode_index: 3,
+            dataset_episode_index: 0,
             output_path: FixedString256::new(root.to_str().unwrap()),
         });
         for event in lifecycle.handle_command(rollio_types::messages::EpisodeCommand::Trigger, now)
@@ -339,6 +315,23 @@ mod tests {
     }
 
     #[test]
+    fn resumed_episode_number_ignores_prior_recording_attempt_gaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dataset");
+        persist(&root, 7, 0);
+        persist(&root, 8, 1);
+        let mut feedback = EpisodeProgress::new(dir.path()).unwrap();
+        feedback.track_dataset(root).unwrap();
+        let now = Instant::now();
+        start(&mut feedback, 9, now);
+        feedback.control(ControlEvent::EpisodeDiscard { episode_index: 9 }, now);
+        start(&mut feedback, 10, now);
+        let text = fs::read_to_string(dir.path().join("controller-episodes.log")).unwrap();
+        assert!(text.contains("[RECORDING] dataset_episode=2 recording_attempt=9"));
+        assert!(text.contains("[RECORDING] dataset_episode=2 recording_attempt=10"));
+    }
+
+    #[test]
     fn actual_saved_mapping_wins_and_late_failure_keeps_its_own_number() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("dataset");
@@ -357,6 +350,7 @@ mod tests {
         persist(&root, 101, 0);
         feedback.stored(&EpisodeStored {
             episode_index: 101,
+            dataset_episode_index: 0,
             output_path: FixedString256::new(root.to_str().unwrap()),
         });
         start(&mut feedback, 102, now);
@@ -367,11 +361,19 @@ mod tests {
     }
 
     #[test]
-    fn latest_saved_mapping_is_used_if_attempt_ids_repeat_across_restarts() {
+    fn save_receipt_reports_the_number_assigned_by_storage() {
         let dir = tempfile::tempdir().unwrap();
-        persist(dir.path(), 5, 2);
-        persist(dir.path(), 5, 6);
-        assert_eq!(stored_dataset_index(dir.path(), 5).unwrap(), Some(6));
+        let root = dir.path().join("dataset");
+        let mut feedback = EpisodeProgress::new(dir.path()).unwrap();
+        feedback.track_dataset(root.clone()).unwrap();
+        start(&mut feedback, 8, Instant::now());
+        feedback.stored(&EpisodeStored {
+            episode_index: 8,
+            dataset_episode_index: 4,
+            output_path: FixedString256::new(root.to_str().unwrap()),
+        });
+        let text = fs::read_to_string(dir.path().join("controller-episodes.log")).unwrap();
+        assert!(text.contains("[SAVED] dataset_episode=4 recording_attempt=8 output="));
     }
 
     #[test]
@@ -413,6 +415,7 @@ mod tests {
         );
         feedback.stored(&EpisodeStored {
             episode_index: 0,
+            dataset_episode_index: 0,
             output_path: FixedString256::new("/test/output"),
         });
         feedback.report_unfinished();

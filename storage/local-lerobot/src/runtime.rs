@@ -39,6 +39,7 @@ enum WorkerCommand {
 enum WorkerEvent {
     Stored {
         episode_index: u32,
+        dataset_episode_index: u32,
         output_path: PathBuf,
     },
     Error(String),
@@ -151,14 +152,16 @@ pub fn run_with_config(config: StorageRuntimeConfig) -> Result<(), Box<dyn Error
             match event {
                 WorkerEvent::Stored {
                     episode_index,
+                    dataset_episode_index,
                     output_path,
                 } => {
                     eprintln!(
-                        "rollio-storage-local-lerobot: stored episode={episode_index} output={}",
+                        "rollio-storage-local-lerobot: stored dataset_episode={dataset_episode_index} recording_attempt={episode_index} output={}",
                         output_path.display()
                     );
                     stored_publisher.send_copy(EpisodeStored {
                         episode_index,
+                        dataset_episode_index,
                         output_path: FixedString256::new(&output_path.to_string_lossy()),
                     })?;
                 }
@@ -263,9 +266,10 @@ fn worker_main(
     loop {
         match receiver.recv() {
             Ok(WorkerCommand::Store(request)) => match store_episode(&config, &request) {
-                Ok(output_path) => {
+                Ok((output_path, dataset_episode_index)) => {
                     let _ = events.send(WorkerEvent::Stored {
                         episode_index: request.episode_index,
+                        dataset_episode_index,
                         output_path,
                     });
                 }
@@ -285,7 +289,7 @@ fn worker_main(
 fn store_episode(
     config: &StorageRuntimeConfig,
     request: &EpisodeReadyRequest,
-) -> Result<PathBuf, Box<dyn Error>> {
+) -> Result<(PathBuf, u32), Box<dyn Error>> {
     match config.backend {
         StorageBackend::Local => store_episode_local(config, request),
         StorageBackend::Http | StorageBackend::Dataloop => {
@@ -305,7 +309,7 @@ fn should_shutdown_worker_after_drain(
 fn store_episode_local(
     config: &StorageRuntimeConfig,
     request: &EpisodeReadyRequest,
-) -> Result<PathBuf, Box<dyn Error>> {
+) -> Result<(PathBuf, u32), Box<dyn Error>> {
     let output_root = PathBuf::from(
         config
             .output_path
@@ -428,7 +432,7 @@ fn store_episode_local(
     )?;
     update_root_info(&output_root.join("meta/info.json"), staged_info)?;
     fs::remove_dir_all(&request.staging_dir)?;
-    Ok(output_root)
+    Ok((output_root, stored_index))
 }
 
 fn assign_dataset_task(
@@ -1044,6 +1048,7 @@ mod tests {
             results.recv().unwrap(),
             WorkerEvent::Stored {
                 episode_index: 4,
+                dataset_episode_index: 0,
                 ..
             }
         ));
@@ -1447,8 +1452,10 @@ mod tests {
             staging_dir: staging.clone(),
         };
 
-        let output = store_episode_local(&config, &request).expect("episode should store");
+        let (output, dataset_index) =
+            store_episode_local(&config, &request).expect("episode should store");
         assert_eq!(output, root);
+        assert_eq!(dataset_index, 0);
         assert!(root.join("data/chunk-000/episode_000000.parquet").exists());
         assert!(root
             .join("videos/chunk-000/camera_top/episode_000000.mp4")

@@ -149,6 +149,7 @@ struct EpisodeStoredJson<'a> {
     #[serde(rename = "type")]
     msg_type: &'static str,
     episode_index: u32,
+    dataset_episode_index: u32,
     output_path: &'a str,
 }
 
@@ -156,6 +157,7 @@ pub fn encode_episode_stored(event: &EpisodeStored) -> String {
     serde_json::to_string(&EpisodeStoredJson {
         msg_type: "episode_stored",
         episode_index: event.episode_index,
+        dataset_episode_index: event.dataset_episode_index,
         output_path: event.output_path.as_str(),
     })
     .unwrap_or_default()
@@ -308,12 +310,14 @@ mod tests {
     fn encode_episode_stored_uses_expected_json_shape() {
         let json = encode_episode_stored(&EpisodeStored {
             episode_index: 7,
+            dataset_episode_index: 3,
             output_path: FixedString256::new("/data/output/episode_000007"),
         });
         let value: serde_json::Value =
             serde_json::from_str(&json).expect("episode stored should be valid JSON");
         assert_eq!(value["type"], "episode_stored");
         assert_eq!(value["episode_index"], 7);
+        assert_eq!(value["dataset_episode_index"], 3);
         assert_eq!(value["output_path"], "/data/output/episode_000007");
     }
 

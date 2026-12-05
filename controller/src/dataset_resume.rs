@@ -12,9 +12,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DatasetResumeHint {
-    pub next_episode_index: u32,
+    pub next_recording_index: u32,
+    pub next_dataset_index: u32,
     pub prior_stored_episode_count: u32,
 }
 
@@ -94,8 +95,10 @@ fn mcap_resume_hint_if_episodes_exist(
     let Some(max_index) = indices.iter().copied().max() else {
         return Ok(None);
     };
+    let next_index = max_index.saturating_add(1);
     Ok(Some(DatasetResumeHint {
-        next_episode_index: max_index.saturating_add(1),
+        next_recording_index: next_index,
+        next_dataset_index: next_index,
         prior_stored_episode_count: u32::try_from(indices.len()).unwrap_or(u32::MAX),
     }))
 }
@@ -141,22 +144,17 @@ pub(crate) fn lerobot_resume_hint_if_episodes_exist(
     root: &Path,
 ) -> Result<Option<DatasetResumeHint>, Box<dyn std::error::Error>> {
     let episodes_path = root.join("meta/episodes.jsonl");
-    let (mut max_index, jsonl_count) = max_episode_and_line_count_from_jsonl(&episodes_path)?;
     let (parquet_max, parquet_distinct) = scan_data_parquet_episodes(root)?;
-    if let Some(pm) = parquet_max {
-        max_index = Some(max_index.map_or(pm, |m| m.max(pm)));
+    let mut hint = episode_indices_from_jsonl(&episodes_path)?.unwrap_or(DatasetResumeHint {
+        prior_stored_episode_count: parquet_distinct,
+        ..DatasetResumeHint::default()
+    });
+    if let Some(max) = parquet_max {
+        let next = max.saturating_add(1);
+        hint.next_recording_index = hint.next_recording_index.max(next);
+        hint.next_dataset_index = hint.next_dataset_index.max(next);
     }
-
-    let Some(max_idx) = max_index else {
-        return Ok(None);
-    };
-
-    let prior_count = jsonl_count.unwrap_or(parquet_distinct);
-
-    Ok(Some(DatasetResumeHint {
-        next_episode_index: max_idx.saturating_add(1),
-        prior_stored_episode_count: prior_count,
-    }))
+    Ok((hint.next_dataset_index > 0).then_some(hint))
 }
 
 pub(crate) fn resolve_storage_root(config: &ProjectConfig, invocation_cwd: &Path) -> Option<PathBuf> {
@@ -172,15 +170,14 @@ pub(crate) fn resolve_storage_root(config: &ProjectConfig, invocation_cwd: &Path
     })
 }
 
-fn max_episode_and_line_count_from_jsonl(
+fn episode_indices_from_jsonl(
     path: &Path,
-) -> Result<(Option<u32>, Option<u32>), Box<dyn std::error::Error>> {
+) -> Result<Option<DatasetResumeHint>, std::io::Error> {
     if !path.is_file() {
-        return Ok((None, None));
+        return Ok(None);
     }
     let text = fs::read_to_string(path)?;
-    let mut max_index: Option<u32> = None;
-    let mut valid_lines: u32 = 0;
+    let mut hint = DatasetResumeHint::default();
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() {
@@ -190,20 +187,21 @@ fn max_episode_and_line_count_from_jsonl(
             eprintln!("rollio: skipping invalid JSON line in {}", path.display());
             continue;
         };
-        let Some(n) = value
-            .get("episode_index")
-            .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i as u64)))
-        else {
+        let Some(index) = value.get("episode_index").and_then(Value::as_u64) else {
             continue;
         };
-        // Reindexed datasets retain the original recording ID alongside their
-        // dense training ID. Keep new recording IDs above both.
-        let recording_id = value.get("recording_episode_index").and_then(Value::as_u64);
-        let idx = u32::try_from(n.max(recording_id.unwrap_or(n))).unwrap_or(u32::MAX);
-        max_index = Some(max_index.map_or(idx, |m| m.max(idx)));
-        valid_lines = valid_lines.saturating_add(1);
+        let next_dataset = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+        let last_attempt = ["recording_episode_index", "controller_episode_index"]
+            .iter()
+            .filter_map(|key| value.get(*key).and_then(Value::as_u64))
+            .max()
+            .unwrap_or(index);
+        let next_recording = u32::try_from(last_attempt).unwrap_or(u32::MAX).saturating_add(1);
+        hint.next_dataset_index = hint.next_dataset_index.max(next_dataset);
+        hint.next_recording_index = hint.next_recording_index.max(next_recording).max(next_dataset);
+        hint.prior_stored_episode_count = hint.prior_stored_episode_count.saturating_add(1);
     }
-    Ok((max_index, Some(valid_lines)))
+    Ok(Some(hint))
 }
 
 /// Returns `(max_episode_index, distinct_episode_count)` for `data/chunk-*/episode_*.parquet`.
@@ -261,7 +259,8 @@ mod tests {
         assert_eq!(
             hint,
             DatasetResumeHint {
-                next_episode_index: 5,
+                next_recording_index: 5,
+                next_dataset_index: 5,
                 prior_stored_episode_count: 2,
             }
         );
@@ -280,7 +279,8 @@ mod tests {
         assert_eq!(
             hint,
             DatasetResumeHint {
-                next_episode_index: 2,
+                next_recording_index: 2,
+                next_dataset_index: 2,
                 prior_stored_episode_count: 1,
             }
         );
@@ -310,7 +310,8 @@ mod tests {
         assert_eq!(
             mcap_resume_hint_if_episodes_exist(tmp.path())?,
             Some(DatasetResumeHint {
-                next_episode_index: 5,
+                next_recording_index: 5,
+                next_dataset_index: 5,
                 prior_stored_episode_count: 2,
             })
         );
@@ -344,8 +345,12 @@ mod tests {
         )?;
         let hint = probe_resume(&config, tmp.path())?.unwrap();
         assert_eq!(
-            (hint.next_episode_index, hint.prior_stored_episode_count),
-            (7, 1)
+            hint,
+            DatasetResumeHint {
+                next_recording_index: 7,
+                next_dataset_index: 1,
+                prior_stored_episode_count: 1,
+            }
         );
         let mut changed = config;
         changed.project_name.push_str("-changed");
@@ -391,7 +396,8 @@ mod tests {
         fs::write(root.join("meta/info.json"), info)?;
 
         let hint = probe_resume(&cfg, tmp.path())?.expect("should resume");
-        assert_eq!(hint.next_episode_index, 1);
+        assert_eq!(hint.next_recording_index, 1);
+        assert_eq!(hint.next_dataset_index, 1);
         Ok(())
     }
 }

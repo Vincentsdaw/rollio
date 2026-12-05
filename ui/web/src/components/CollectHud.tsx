@@ -54,11 +54,14 @@ function nextStep(state: HudState, connected: boolean, readiness: TeleopReadines
 
 function receiptOf(lifecycle: EpisodeLifecycleMessage | null): { tone: string; text: string; title?: string } {
   if (!lifecycle) return { tone: "muted", text: "本次连接暂无保存记录" };
-  const name = episodeName(lifecycle.episode_index);
   switch (lifecycle.type) {
-    case "episode_stored": return { tone: "ok", text: `已保存 ${name}`, title: lifecycle.output_path };
-    case "episode_discarded": return { tone: "muted", text: `已丢弃 ${name}` };
-    default: return { tone: "saving", text: `${name} 正在写入…`, title: "已提交保存，看到“已保存”才算完成" };
+    case "episode_stored": {
+      const index = lifecycle.dataset_episode_index;
+      const text = index === undefined ? "已保存" : `已保存 ${episodeName(index)}`;
+      return { tone: "ok", text, title: lifecycle.output_path };
+    }
+    case "episode_discarded": return { tone: "muted", text: "已丢弃本条录制" };
+    default: return { tone: "saving", text: "正在写入…", title: "已提交保存，看到“已保存”才算完成" };
   }
 }
 
@@ -108,7 +111,7 @@ export function CollectHud({ connected, episode, lifecycle, teleopStatus, keyBin
 
         <div className="hud__count">
           <b>{live ? live.episode_count : "—"}</b>
-          <span>本次已保存</span>
+          <span>数据集已保存</span>
         </div>
       </div>
 
