@@ -28,6 +28,9 @@ pub(crate) fn probe_resume(
     if !root.is_dir() {
         return Ok(None);
     }
+    if root.join(".rollio-undo-pending").exists() {
+        return Err("an unfinished recording undo needs recovery before collecting".into());
+    }
 
     match config.episode.format {
         EpisodeFormat::LeRobotV2_1 | EpisodeFormat::LeRobotV3_0 => {
@@ -156,7 +159,7 @@ fn lerobot_resume_hint_if_episodes_exist(
     }))
 }
 
-fn resolve_storage_root(config: &ProjectConfig, invocation_cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_storage_root(config: &ProjectConfig, invocation_cwd: &Path) -> Option<PathBuf> {
     let path = config.storage.output_path.as_deref()?;
     if path.trim().is_empty() {
         return None;

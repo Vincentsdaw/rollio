@@ -25,6 +25,8 @@ async function mount(state = fixture()) {
       if (payload.action === 'save_collection_task') {
         if (payload.selection && payload.selection !== payload.name) delete state.collection.tasks[payload.selection];
         state.collection.tasks[payload.name] = payload.output_path;
+        state.collection.prompts ||= {};
+        state.collection.prompts[payload.name] = payload.prompt;
         state.collection.active = payload.name;
         state.output = payload.output_path;
         state.revision += '-task';
@@ -110,13 +112,14 @@ test('running collection shows graceful stop and locks bindings', async () => {
 });
 test('saving named tasks changes the destination and allows switching back', async () => {
   const state = fixture();
-  state.collection = { editable: true, active: '当前采集', tasks: { 当前采集: './output' } };
+  state.collection = { editable: true, active: '当前采集', tasks: { 当前采集: './output' }, prompts: {} };
   const { dom, $, calls } = await mount(state);
   const change = () => $('task-select').dispatchEvent(new dom.window.Event('change'));
   $('task-select').value = '';
   change();
   $('task-name').value = '桌面整理';
   $('task-output').value = './output/桌面整理';
+  $('task-prompt').value = '把书本和杯子分别放回原位。';
   $('task-output').dispatchEvent(new dom.window.Event('input'));
   $('launch-confirm').checked = true;
   dom.window.eval('refreshControls()');
@@ -126,6 +129,7 @@ test('saving named tasks changes the destination and allows switching back', asy
   await dom.window.eval('perform("save_collection_task")');
   assert.equal($('active-task').textContent, '桌面整理');
   assert.equal($('output').textContent, './output/桌面整理');
+  assert.match($('active-prompt').textContent, /把书本和杯子分别放回原位/);
   assert.equal($('task-save').disabled, true);
   $('task-select').value = '当前采集';
   change();
@@ -133,11 +137,34 @@ test('saving named tasks changes the destination and allows switching back', asy
   assert.equal($('output').textContent, './output');
   const actions = calls.filter(call => call.url === '/api/action').map(call => JSON.parse(call.options.body));
   assert.equal(actions[0].revision, 'version-1');
+  assert.equal(actions[0].prompt, '把书本和杯子分别放回原位。');
   assert.equal(actions[1].selection, '当前采集');
   assert.equal(actions[1].revision, 'version-1-task');
   state.processes.collect = {running: true, exit_code: null, log: '/tmp/log', tail: ''};
   await dom.window.eval('poll()');
   assert.ok(['task-select', 'task-name', 'task-output', 'task-save'].every(id => $(id).disabled));
+  dom.window.close();
+});
+test('recent save undo requires confirmation and sends the specific receipt', async () => {
+  const state = fixture();
+  state.processes.collect = {
+    running:true, exit_code:null, log:'/tmp/log', tail:'',
+    last_save:{id:'receipt-10', output:'/data/current-task'},
+  };
+  const {dom,$,calls} = await mount(state);
+  assert.equal($('undo-last-save').hidden, false);
+  dom.window.confirm = () => false;
+  await dom.window.eval('perform("discard_recent_episode")');
+  assert.equal(calls.filter(call => call.url === '/api/action').length, 0);
+  dom.window.confirm = message => message.includes('/data/current-task');
+  await dom.window.eval('perform("discard_recent_episode")');
+  const payload = JSON.parse(calls.find(call => call.url === '/api/action').options.body);
+  assert.equal(payload.receipt_id, 'receipt-10');
+  delete state.processes.collect.last_save;
+  state.last_discard = {episode:1, remaining:1};
+  await dom.window.eval('poll()');
+  assert.equal($('undo-last-save').hidden, true);
+  assert.match($('recording-receipt').textContent, /已撤销第 1 集/);
   dom.window.close();
 });
 test('external config edits preserve drafts and allow explicit reload', async () => {

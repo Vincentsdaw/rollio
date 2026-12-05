@@ -27,6 +27,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from device_console_episodes import discard_last_episode, last_save_receipt, recover_discard_if_needed
+
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -118,7 +120,8 @@ def update_bindings(text, values):
 def collection_settings(config):
     storage = config.get("storage", {})
     output = storage.get("output_path", "")
-    tasks = dict(config.get("device_console", {}).get("collection_tasks", {}))
+    console = config.get("device_console", {})
+    tasks = dict(console.get("collection_tasks", {}))
     active = next((name for name, path in tasks.items() if path == output), "")
     if output and not active:
         active = "当前采集"
@@ -127,10 +130,11 @@ def collection_settings(config):
             active = f"当前采集 {index}"
             index += 1
         tasks[active] = output
-    return {"active": active, "tasks": tasks, "editable": storage.get("backend") == "local"}
+    return {"active": active, "tasks": tasks, "prompts": console.get("collection_prompts", {}),
+            "editable": storage.get("backend") == "local"}
 
 
-def update_collection_config(text, config, output, tasks):
+def update_collection_config(text, config, output, tasks, prompts):
     """Keep the console presets and the collector's destination in one atomic update."""
     storage_header = r"(?m)^[ \t]*\[storage\][ \t]*(?:#[^\n]*)?\n"
     header = re.search(storage_header, text)
@@ -150,16 +154,19 @@ def update_collection_config(text, config, output, tasks):
         block = f"output_path = {quoted}\n" + block
     updated = text[:header.end()] + block + rest
 
-    task_header = "[device_console.collection_tasks]"
-    task_body = "\n".join(f"{json.dumps(name, ensure_ascii=False)} = {json.dumps(path, ensure_ascii=False)}"
-                          for name, path in tasks.items())
-    task_section = r'(?m)^\[device_console\.collection_tasks\][ \t]*\n(?:"[^\n]* = "[^\n]*\n)*'
-    updated, count = re.subn(task_section, lambda _: f"{task_header}\n{task_body}\n", updated)
-    if not count:
-        updated = f"{updated.rstrip()}\n\n{task_header}\n{task_body}\n"
-
+    console = config.setdefault("device_console", {})
+    for key, values in (("collection_tasks", tasks), ("collection_prompts", prompts)):
+        if not values and key not in console:
+            continue
+        table = f"[device_console.{key}]"
+        body = "".join(f"{json.dumps(name, ensure_ascii=False)} = {json.dumps(value, ensure_ascii=False)}\n"
+                       for name, value in values.items())
+        section = rf'(?m)^{re.escape(table)}[ \t]*\n(?:"[^\n]* = "[^\n]*\n)*'
+        updated, count = re.subn(section, lambda _: f"{table}\n{body}", updated)
+        if not count:
+            updated = f"{updated.rstrip()}\n\n{table}\n{body}"
+        console[key] = values
     config["storage"]["output_path"] = output
-    config.setdefault("device_console", {})["collection_tasks"] = tasks
     if tomllib.loads(updated) != config:
         raise ValueError("无法在保留其他配置的情况下保存采集任务。")
     return updated
@@ -176,6 +183,8 @@ class Console:
         self.verified = {}
         self.processes = {}
         self.process_files = {}
+        self.collection_writer_session = None
+        self.last_discard = None
         self.vr_serial = None
         self.viewer = None
         self.preview_port = None
@@ -315,6 +324,11 @@ class Console:
                 raise ValueError(f"请输入有效的{label}。")
         name, output = name.strip(), output.strip()
         tasks = collection["tasks"]
+        prompts = dict(collection["prompts"])
+        prompt = payload.get("prompt")
+        if prompt is not None and (not isinstance(prompt, str) or len(prompt.encode()) > 256
+                                   or any(ord(char) < 32 or ord(char) == 127 for char in prompt)):
+            raise ValueError("任务提示词需为一行文字，UTF-8 长度最多 256 字节。")
         selection = payload.get("selection")
         if not isinstance(selection, str) or (selection and selection not in tasks):
             raise ValueError("所选任务已变化，请重新选择。")
@@ -329,8 +343,12 @@ class Console:
             raise ValueError("保存目录或其上级目录不可写，请检查路径和权限。")
         if selection and name != selection:
             del tasks[selection]
+            if selection in prompts:
+                prompts[name] = prompts.pop(selection)
+        if prompt is not None:
+            prompts[name] = prompt.strip()
         tasks[name] = output
-        updated = update_collection_config(text, config, output, tasks)
+        updated = update_collection_config(text, config, output, tasks, prompts)
         with self.lock:
             if self.config.read_text(encoding="utf-8") != text:
                 raise ValueError("配置已被其他程序修改，请重新加载页面后再保存。")
@@ -499,6 +517,7 @@ class Console:
         problems += [f"缺少运行文件：{p}" for p in missing_runtime(read_config(self.config)[1], ROOT, "debug")]
         if problems:
             raise ValueError("；".join(problems))
+        recover_discard_if_needed(self.undo_dataset(read_config(self.config)[1]))
         try:
             self.run([ROOT / "target/debug/rollio", "collect", "--check-resume", "--config", self.config], timeout=30)
         except ValueError as exc:
@@ -560,7 +579,58 @@ class Console:
             self.stop("preview")
         self.assert_cameras_available()
         self.preflight()
-        self.launch("collect", [ROOT / "target/debug/rollio", "collect", "--config", self.config])
+        text, config = read_config(self.config)
+        if payload.get("revision") is not None and payload["revision"] != revision(text):
+            raise ValueError("采集任务配置已变化，请重新核对后启动。")
+        collection = collection_settings(config)
+        prompt = collection["prompts"].get(collection["active"])
+        args = [ROOT / "target/debug/rollio", "collect", "--config", self.config]
+        if prompt is not None:
+            args.extend(["--episode-prompt", prompt])
+        writer_session = secrets.token_hex(16)
+        self.launch("collect", args, env={**os.environ, "ROLLIO_DATASET_WRITER_SESSION": writer_session})
+        self.collection_writer_session = writer_session
+        self.last_discard = None
+
+    @staticmethod
+    def undo_dataset(config):
+        storage = config.get("storage", {})
+        if (storage.get("backend") == "local" and storage.get("output_path")
+                and config.get("episode", {}).get("format") == "lerobot-v2.1"):
+            return (ROOT / storage["output_path"]).resolve()
+        return None
+
+    def eligible_save(self, config, log):
+        output = self.undo_dataset(config)
+        receipt = last_save_receipt(log)
+        if output is None or not receipt or (ROOT / receipt["output"]).resolve() != output:
+            return None
+        if self.last_discard and self.last_discard["receipt_id"] == receipt["id"]:
+            return None
+        return receipt
+
+    def discard_recent_episode(self, payload):
+        text, config = read_config(self.config)
+        if payload.get("revision") != revision(text):
+            raise ValueError("配置已变化，请刷新后核对最新保存回执。")
+        process = self.processes.get("collect")
+        if process is None:
+            raise ValueError("本接入台会话没有可撤销的保存回执。")
+        path = Path(self.process_files["collect"].name)
+        with path.open("rb") as handle:
+            handle.seek(max(0, path.stat().st_size - 65536))
+            receipt = self.eligible_save(config, handle.read().decode("utf-8", errors="replace"))
+        if not receipt or payload.get("receipt_id") != receipt["id"]:
+            raise ValueError("最新保存回执已变化，或该集已撤销。")
+        running = process.poll() is None
+        if not running:
+            self.assert_idle(allow_preview=True)
+        if running and not self.collection_writer_session:
+            raise ValueError("请停止当前采集服务后撤销该集。")
+        self.last_discard = discard_last_episode(self.undo_dataset(config), receipt,
+                                                 self.collection_writer_session if running else None)
+        self.log(f"已撤销第 {self.last_discard['episode']} 集，本数据集剩余 {self.last_discard['remaining']} 集。"
+                 f"恢复副本：{self.last_discard['backup']}")
 
     def stop(self, key):
         process = self.processes.get(key)
@@ -579,6 +649,7 @@ class Console:
     def submit(self, action, payload):
         actions = {"scan": lambda: self.scan(), "save": lambda: self.save(payload),
                    "save_collection_task": lambda: self.save_collection_task(payload),
+                   "discard_recent_episode": lambda: self.discard_recent_episode(payload),
                    "activate_can": lambda: self.activate_can(payload), "inspect": lambda: self.inspect_arms(payload),
                    "connect_vr": lambda: self.connect_vr(payload), "preflight": self.preflight,
                    "start_collect": lambda: self.start_collect(payload), "stop_collect": lambda: self.stop("collect"),
@@ -661,11 +732,13 @@ class Console:
             owned = [(key, process, Path(self.process_files[key].name)) for key, process in self.processes.items()]
         for key, process, path in owned:
             with path.open("rb") as stream:
-                stream.seek(max(0, path.stat().st_size - 12000))
+                stream.seek(max(0, path.stat().st_size - (65536 if key == "collect" else 12000)))
                 tail = stream.read().decode("utf-8", errors="replace")
             code = process.poll()
-            processes[key] = {"running": code is None, "exit_code": code, "log": str(path), "tail": tail,
+            processes[key] = {"running": code is None, "exit_code": code, "log": str(path), "tail": tail[-12000:],
                               "error": self.process_failure(key, path) if code not in (None, 0) else None}
+            if key == "collect":
+                processes[key]["last_save"] = self.eligible_save(config, tail)
         with self.lock:
             return {"product": "rollio-device-console", "config": str(self.config), "revision": revision(text),
                     "bindings": {role: devices[role]["id"] for role in ROLES},
@@ -681,6 +754,8 @@ class Console:
                     "processes": processes, "vr_port": self.port_open(63901),
                     "vr_serial": self.vr_serial, "preview_port": self.preview_port, "output": config.get("storage", {}).get("output_path", ""),
                     "collection": collection_settings(config),
+                    "last_discard": self.last_discard if self.last_discard
+                    and Path(self.last_discard["backup"]).parents[1] == self.undo_dataset(config) else None,
                     "collect_url": f"http://127.0.0.1:{config.get('ui', {}).get('http_port', 3000)}"}
 
 

@@ -72,6 +72,12 @@ struct DatasetInfo {
     embedded_config_toml: String,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct DatasetTask {
+    task_index: u32,
+    task: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct FeatureSpec {
     dtype: String,
@@ -307,6 +313,17 @@ fn store_episode_local(
             .ok_or("local storage requires output_path")?,
     );
     fs::create_dir_all(&output_root)?;
+    let mut dataset_lock = File::options()
+        .read(true).write(true).create(true).truncate(false)
+        .open(output_root.join(".rollio-dataset.lock"))?;
+    dataset_lock.lock()?;
+    if output_root.join(".rollio-undo-pending").exists() {
+        return Err("an unfinished recording undo needs recovery; staged episode retained".into());
+    }
+    dataset_lock.set_len(0)?;
+    if let Ok(session) = std::env::var("ROLLIO_DATASET_WRITER_SESSION") {
+        dataset_lock.write_all(session.as_bytes())?;
+    }
 
     let mut staged_info = read_dataset_info(&request.staging_dir.join("meta/info.json"))?;
     let info_path = output_root.join("meta/info.json");
@@ -325,6 +342,10 @@ fn store_episode_local(
     // Dataset IDs count only successfully stored episodes. Keep acknowledgements
     // on the original recording ID so the controller can finish that request.
     let dataset_episode = next_dataset_episode(&output_root)?;
+    let tasks_path = output_root.join("meta/tasks.jsonl");
+    let (task_index, new_task) =
+        assign_dataset_task(&tasks_path, &request.staging_dir.join("meta/tasks.jsonl"))?;
+    staged_info.total_tasks = staged_info.total_tasks.max(task_index + 1);
     // v2.1 indices are continuous across stored episodes, including after restart.
     if staged_info.features.contains_key("index") {
         let offset = if info_path.exists() {
@@ -337,6 +358,7 @@ fn store_episode_local(
             request.episode_index,
             &staged_info,
             offset,
+            task_index,
         )?;
     }
     normalize_episode_id(
@@ -366,24 +388,51 @@ fn store_episode_local(
     // `fs::remove_dir_all(&request.staging_dir)` below wipes it after the
     // normal data/videos move.
     merge_tree_if_present(&request.staging_dir.join("raw"), &output_root.join("raw"))?;
-    merge_meta_jsonl_if_present(
-        &request.staging_dir.join("meta/tasks.jsonl"),
-        &output_root.join("meta/tasks.jsonl"),
-        true,
-    )?;
+    if let Some(task) = new_task {
+        fs::create_dir_all(output_root.join("meta"))?;
+        let mut file = File::options().create(true).append(true).open(tasks_path)?;
+        writeln!(file, "{}", serde_json::to_string(&task)?)?;
+    }
     merge_meta_jsonl_if_present(
         &request.staging_dir.join("meta/episodes.jsonl"),
         &output_root.join("meta/episodes.jsonl"),
-        false,
     )?;
     merge_meta_jsonl_if_present(
         &request.staging_dir.join("meta/episodes_stats.jsonl"),
         &output_root.join("meta/episodes_stats.jsonl"),
-        false,
     )?;
     update_root_info(&output_root.join("meta/info.json"), staged_info)?;
     fs::remove_dir_all(&request.staging_dir)?;
     Ok(output_root)
+}
+
+fn assign_dataset_task(
+    tasks_path: &Path,
+    staged_path: &Path,
+) -> Result<(u32, Option<DatasetTask>), Box<dyn Error>> {
+    let mut staged: DatasetTask = serde_json::from_slice(&fs::read(staged_path)?)?;
+    if staged.task_index != 0 {
+        return Err("staged task index must start at zero".into());
+    }
+    let count = if tasks_path.exists() {
+        let tasks = fs::read_to_string(tasks_path)?;
+        let mut count = 0;
+        for line in tasks.lines() {
+            let entry: DatasetTask = serde_json::from_str(line)?;
+            if entry.task_index != count {
+                return Err("non-contiguous dataset task indices".into());
+            }
+            if entry.task == staged.task {
+                return Ok((entry.task_index, None));
+            }
+            count += 1;
+        }
+        count
+    } else {
+        0
+    };
+    staged.task_index = count;
+    Ok((count, Some(staged)))
 }
 
 fn next_dataset_episode(root: &Path) -> Result<u32, Box<dyn Error>> {
@@ -564,6 +613,7 @@ fn rebase_indices(
     episode: u32,
     info: &DatasetInfo,
     offset: u64,
+    task_index: u32,
 ) -> Result<(), Box<dyn Error>> {
     use arrow_array::{ArrayRef, Int64Array, RecordBatch, RecordBatchReader};
     use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
@@ -585,6 +635,10 @@ fn rebase_indices(
                 columns[index] = Arc::new(Int64Array::from(values.clone())) as ArrayRef;
             }
         }
+        if task_index != 0 {
+            let index = batch.schema().index_of("task_index")?;
+            columns[index] = Arc::new(Int64Array::from(vec![i64::from(task_index); batch.num_rows()]));
+        }
         writer.write(&RecordBatch::try_new(batch.schema(), columns)?)?;
     }
     writer.close()?;
@@ -597,6 +651,12 @@ fn rebase_indices(
             stats["stats"][name] = serde_json::json!({
                 "min":[offset], "max":[next-1], "mean":[offset as f64 + (n-1) as f64 / 2.0],
                 "std":[((n as f64 * n as f64 - 1.0) / 12.0).sqrt()], "count":[n]
+            });
+        }
+        if task_index != 0 {
+            stats["stats"]["task_index"] = serde_json::json!({
+                "min":[task_index], "max":[task_index], "mean":[task_index],
+                "std":[0.0], "count":[n]
             });
         }
     }
@@ -700,7 +760,6 @@ fn merge_directory_contents(source: &Path, destination: &Path) -> Result<(), Box
 fn merge_meta_jsonl_if_present(
     source: &Path,
     destination: &Path,
-    keep_existing_only: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !source.exists() {
         return Ok(());
@@ -708,14 +767,7 @@ fn merge_meta_jsonl_if_present(
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
-    if keep_existing_only && destination.exists() {
-        return Ok(());
-    }
     let contents = fs::read(source)?;
-    if keep_existing_only && !destination.exists() {
-        fs::write(destination, contents)?;
-        return Ok(());
-    }
     let mut output = File::options()
         .create(true)
         .append(true)
@@ -959,6 +1011,10 @@ mod tests {
         let config = test_config(root.clone());
         for (episode, count, offset) in [(0, 3, 0), (1, 2, 3)] {
             let staging = write_staged_episode(temp_dir("reindex-stage"), episode, count);
+            if episode == 1 {
+                fs::write(staging.join("meta/tasks.jsonl"),
+                          "{\"task_index\":0,\"task\":\"把书本放回原位\"}\n").unwrap();
+            }
             let info_path = staging.join("meta/info.json");
             let mut info = read_dataset_info(&info_path).unwrap();
             info.data_path =
@@ -975,9 +1031,10 @@ mod tests {
             fs::write(&info_path, serde_json::to_vec(&info).unwrap()).unwrap();
             let data_path = staging.join(format!("data/chunk-000/episode_{episode:06}.parquet"));
             let values = Arc::new(Int64Array::from(vec![999_i64; count as usize])) as ArrayRef;
-            let batch =
-                RecordBatch::try_from_iter([("index", values.clone()), ("global_index", values)])
-                    .unwrap();
+            let task = Arc::new(Int64Array::from(vec![0; count as usize])) as ArrayRef;
+            let batch = RecordBatch::try_from_iter([
+                ("index", values.clone()), ("global_index", values), ("task_index", task)
+            ]).unwrap();
             let mut writer =
                 ArrowWriter::try_new(File::create(&data_path).unwrap(), batch.schema(), None)
                     .unwrap();
@@ -1011,13 +1068,18 @@ mod tests {
                     &(offset..offset + count as i64).collect::<Vec<_>>()
                 );
             }
+            let task = batch.column_by_name("task_index").unwrap().as_any()
+                .downcast_ref::<Int64Array>().unwrap();
+            assert_eq!(task.values().as_ref(), vec![i64::from(episode); count as usize]);
         }
         let info = read_dataset_info(&root.join("meta/info.json")).unwrap();
         assert_eq!(info.total_frames, 5);
+        assert_eq!(info.total_tasks, 2);
         assert_eq!(info.splits["train"], "0:2");
         let stats = fs::read_to_string(root.join("meta/episodes_stats.jsonl")).unwrap();
         let last: serde_json::Value = serde_json::from_str(stats.lines().last().unwrap()).unwrap();
         assert_eq!(last["stats"]["index"]["mean"][0], 3.5);
+        assert_eq!(last["stats"]["task_index"]["mean"][0], 1);
         fs::remove_dir_all(root).unwrap();
     }
 

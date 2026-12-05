@@ -93,6 +93,7 @@
         <p id="recording-keys"></p>
       </details>
       <p id="recording-receipt" role="status" aria-live="polite"></p>
+      <button type="button" id="undo-last-save" class="danger" data-action="discard_recent_episode" hidden>撤销最近保存</button>
     </div>
     <p id="recording-warning" role="alert" hidden></p>
   </section>
@@ -281,6 +282,7 @@
           <div class="output-label">当前任务 <strong id="active-task">等待载入</strong></div>
           <div class="output-label">数据保存位置</div>
           <code id="output"></code>
+          <p id="active-prompt" class="hint" hidden></p>
           <div id="task-editor" hidden>
             <label for="task-select">选择任务</label>
             <select id="task-select"></select>
@@ -288,6 +290,8 @@
             <input type="text" id="task-name" maxlength="80" placeholder="例如：桌面整理">
             <label for="task-output">任务保存目录</label>
             <input type="text" id="task-output" maxlength="4096" spellcheck="false" placeholder="./output/任务名称">
+            <label for="task-prompt" id="task-prompt-label" hidden>批次提示词</label>
+            <input type="text" id="task-prompt" maxlength="256" placeholder="例如：把书本和杯子分别放回各自的位置" hidden>
             <div class="task-actions">
               <button type="button" id="task-cancel" hidden>取消修改</button>
               <button type="button" data-action="save_collection_task" id="task-save">保存并使用</button>

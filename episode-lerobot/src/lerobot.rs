@@ -428,10 +428,13 @@ pub(crate) fn write_stage_metadata(
     info_file.write_all(serde_json::to_string_pretty(&info)?.as_bytes())?;
     info_file.write_all(b"\n")?;
 
-    fs::write(
-        meta_dir.join("tasks.jsonl"),
-        "{\"task_index\":0,\"task\":\"collect\"}\n",
-    )?;
+    let task = episode.extra_params.get("prompt")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("collect");
+    fs::write(meta_dir.join("tasks.jsonl"),
+              format!("{}\n", serde_json::json!({"task_index": 0, "task": task})))?;
 
     // episodes.jsonl — one record per episode with the absolute UNIX-epoch
     // anchor (controller_start_us / controller_stop_us) so downstream
@@ -445,7 +448,7 @@ pub(crate) fn write_stage_metadata(
         controller_start_us: episode.start_time_us,
         controller_stop_us: episode.stop_time_us,
         length: frame_count as u64,
-        tasks: vec!["collect".into()],
+        tasks: vec![task.into()],
         extra_params: episode.extra_params.clone(),
     };
     let mut episodes_file = File::create(&episodes_path)?;
@@ -905,6 +908,7 @@ mod tests {
         let mut extra_params = EpisodeExtraParams::new();
         extra_params.insert("person_id".into(), serde_json::json!(1));
         extra_params.insert("scene".into(), serde_json::json!("bin"));
+        extra_params.insert("prompt".into(), serde_json::json!("把书本放回原位"));
         let episode = EpisodeAssemblyInput {
             episode_index: 3,
             start_time_us: 1_000_000,
@@ -924,6 +928,11 @@ mod tests {
             serde_json::from_str(episodes_jsonl.trim()).expect("episode record");
         assert_eq!(value["person_id"], 1);
         assert_eq!(value["scene"], "bin");
+        assert_eq!(value["prompt"], "把书本放回原位");
+        assert_eq!(value["tasks"][0], "把书本放回原位");
+        let task_row: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("meta/tasks.jsonl")).unwrap()).unwrap();
+        assert_eq!(task_row["task"], "把书本放回原位");
         assert!(value.get("rollio_extra").is_none());
 
         fs::remove_dir_all(&root).expect("cleanup temp root");
