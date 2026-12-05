@@ -3,9 +3,9 @@
 ## 采集质量修复（2026-12-01）
 
 - 单/双 PiPER 配置只允许在控制组稳定跟随、permit 心跳有效时开始录制。
-  A 退出跟随、A+B 回零、组故障/permit 丢失会把录制转为 Pending；
+  单按 A 退出跟随、组故障或 permit 心跳丢失会把录制转为 Pending。健康跟随时 A+B 回零期间继续录制，下一次 X 停止；
   X 确认保存，Y 丢弃。Disabled/Park 期间仍能保存或丢弃上一条，但不能新建录制。
-  Grip 松开只保持目标，不结束录制。Home 不作为训练动作写入 episode。
+  Grip 松开只保持目标。开启 `record_home_training_actions` 后，训练动作包含 A+B 回零的实发关节目标、回零后的保持目标，以及夹爪目标开度和使能标记。使能为 0 时执行端应忽略开度。未通过动作校验的录制保留到 `recovery/`。
 - Stop 使用收到的 permit 撤销时间裁定行时间边界，而不是控制器较晚轮询的时间。
   PiPER sent-action 的 `max_age_ms=100`，保存前逐流检查因果样本、年龄、维数和有限值。
   校验失败不生成训练 episode；raw、视频与错误说明移入 `assembler.staging_dir/recovery/`。
@@ -77,7 +77,7 @@ rollio-config validate --config config/local/xrobot-piper-dual.toml
 | Y | 丢弃正在录制或 Pending 的 episode |
 | X+Y | 不触发单独 X/Y 操作 |
 
-X/Y 沿用作者的按住至少 150 ms、释放后才能再次触发的规则。开始录制前先进入跟随，等各侧反馈、动作和相机流就绪。原始请求 TCP 保留在 `raw/`；PiPER 训练动作取驱动发送返回后的关节目标和夹爪宽度，不是实测状态或固件 ACK。Nero 的 `joint_position_ik` 是有限 IK 目标，不能解释为 PiPER 的发送回执。
+X/Y 沿用作者的按住至少 150 ms、释放后才能再次触发的规则。开始录制前先进入跟随，等各侧反馈、动作和相机流就绪。原始请求 TCP 及实际发送的关节和开度命令保留在 `raw/`。新版 PiPER 双臂训练向量为 16 维，按左、右各六轴目标、夹爪宽度、夹爪使能排列。Nero 的 `joint_position_ik` 是有限 IK 目标。
 
 普通松 Grip 不结束录制。活动跟随发生输入／路由故障或意外成员模式变化时，组撤权，并请求幂等 Stop：Recording→Pending，不开始新集、不自动保存、不自动恢复运动。驱动子进程退出时主控先停止录制，广播 FaultShutdown，再 Shutdown；健康 PiPER 跳过退出回零。本机错误也继续走原来的控制器停机路径。
 

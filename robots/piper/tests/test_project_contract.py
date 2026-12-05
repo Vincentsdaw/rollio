@@ -48,7 +48,11 @@ class ProjectContractTests(unittest.TestCase):
 
     def test_xrobot_piper_project_matches_trigger_and_tcp_endpoints(self):
         project = tomllib.loads(PROJECT.with_name("xrobot-piper.toml").read_text())
-        device = parse_runtime_config(project["devices"][1])
+        device_block = project["devices"][1]
+        device_block["motion"]["limits_report"] = str(
+            (PROJECT.parents[1] / device_block["motion"]["limits_report"]).resolve()
+        )
+        device = parse_runtime_config(device_block)
         arm, gripper = project["pairings"]
         self.assertEqual((device.arm.mode, device.gripper.mode), ("disabled", "disabled"))
         group = project["control_groups"][0]
@@ -61,6 +65,7 @@ class ProjectContractTests(unittest.TestCase):
         self.assertTrue(device.motion.home_on_start)
         self.assertTrue(device.motion.home_on_exit)
         self.assertTrue(device.motion.allow_enable)
+        self.assertTrue(device.motion.record_home_training_actions)
         self.assertEqual(
             (device.arm.control_frequency_hz, device.gripper.control_frequency_hz), (200, 200)
         )

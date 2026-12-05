@@ -78,7 +78,7 @@ struct DatasetTask {
     task: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct FeatureSpec {
     dtype: String,
     shape: Vec<usize>,
@@ -87,7 +87,7 @@ struct FeatureSpec {
     video_info: Option<VideoInfo>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct VideoInfo {
     codec: String,
     #[serde(alias = "artifact_format")]
@@ -336,6 +336,16 @@ fn store_episode_local(
             || existing.chunks_size != staged_info.chunks_size
         {
             return Err("dataset metadata is incompatible with this recording; use a new storage.output_path (staged episode retained)".into());
+        }
+        if existing.total_episodes > 0 {
+            if let (Some(previous), Some(next)) = (
+                existing.features.get("action"),
+                staged_info.features.get("action"),
+            ) {
+                if previous != next {
+                    return Err("dataset action schema differs from this recording; use a new storage.output_path (staged episode retained)".into());
+                }
+            }
         }
     }
     // Recording IDs are lifecycle identities and may contain gaps after Abort.
@@ -673,10 +683,10 @@ fn update_root_info(path: &Path, staged: DatasetInfo) -> Result<(), Box<dyn Erro
         fs::create_dir_all(parent)?;
     }
 
-    let mut info = if path.exists() {
-        read_dataset_info(path)?
-    } else {
-        DatasetInfo {
+    let existing = path.exists().then(|| read_dataset_info(path)).transpose()?;
+    let mut info = existing
+        .filter(|info| info.total_episodes > 0)
+        .unwrap_or_else(|| DatasetInfo {
             total_episodes: 0,
             total_frames: 0,
             total_videos: 0,
@@ -692,8 +702,7 @@ fn update_root_info(path: &Path, staged: DatasetInfo) -> Result<(), Box<dyn Erro
             raw_path: staged.raw_path.clone(),
             features: staged.features.clone(),
             embedded_config_toml: staged.embedded_config_toml.clone(),
-        }
-    };
+        });
 
     info.total_episodes = info.total_episodes.saturating_add(staged.total_episodes);
     info.total_frames = info.total_frames.saturating_add(staged.total_frames);
@@ -1114,6 +1123,67 @@ mod tests {
             .exists());
         assert!(!root.join("data/chunk-000/episode_000001.parquet").exists());
         fs::remove_dir_all(staging).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn empty_dataset_can_adopt_home_action_schema_but_nonempty_cannot_mix() {
+        let root = temp_dir("empty-action-schema");
+        let config = test_config(root.clone());
+        let staging = write_staged_episode(temp_dir("home-action-stage"), 0, 10);
+        let mut staged = read_dataset_info(&staging.join("meta/info.json")).unwrap();
+        let action = |width| FeatureSpec {
+            dtype: "float64".into(),
+            shape: vec![width],
+            names: None,
+            video_info: None,
+        };
+        let info_path = root.join("meta/info.json");
+        let mut empty = staged.clone();
+        empty.total_episodes = 0;
+        empty.total_frames = 0;
+        empty.features.insert("action".into(), action(14));
+        fs::create_dir_all(root.join("meta")).unwrap();
+        fs::write(root.join("meta/episodes.jsonl"), "").unwrap();
+        fs::write(&info_path, serde_json::to_vec(&empty).unwrap()).unwrap();
+        staged.features.insert("action".into(), action(16));
+        fs::write(
+            staging.join("meta/info.json"),
+            serde_json::to_vec(&staged).unwrap(),
+        )
+        .unwrap();
+        store_episode_local(
+            &config,
+            &EpisodeReadyRequest {
+                episode_index: 0,
+                staging_dir: staging,
+            },
+        )
+        .unwrap();
+        let info = read_dataset_info(&info_path).unwrap();
+        assert_eq!(info.total_episodes, 1);
+        assert_eq!(info.features["action"].shape, vec![16]);
+
+        let old = write_staged_episode(temp_dir("old-action-stage"), 1, 10);
+        staged.features.insert("action".into(), action(14));
+        fs::write(
+            old.join("meta/info.json"),
+            serde_json::to_vec(&staged).unwrap(),
+        )
+        .unwrap();
+        let result = store_episode_local(
+            &config,
+            &EpisodeReadyRequest {
+                episode_index: 1,
+                staging_dir: old.clone(),
+            },
+        );
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("dataset action schema differs"));
+        assert!(old.join("data/chunk-000/episode_000001.parquet").is_file());
+        fs::remove_dir_all(old).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 

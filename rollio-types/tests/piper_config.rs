@@ -67,7 +67,7 @@ fn dual_piper_uses_one_episode_controller_and_independent_hand_routes() {
     let config = project.assembler_runtime_config_v2(text.into());
     config.validate().unwrap();
     assert_eq!(config.observations.len(), 6);
-    assert_eq!(config.actions.len(), 6);
+    assert_eq!(config.actions.len(), 10);
     for (index, side) in ["left", "right"].iter().enumerate() {
         let root = format!("piper_{side}");
         for route in &group.routes[2 * index..2 * index + 2] {
@@ -77,13 +77,20 @@ fn dual_piper_uses_one_episode_controller_and_independent_hand_routes() {
             );
         }
         assert_eq!(
-            config.actions[3 * index + 1].command_topic,
+            config.actions[5 * index + 1].command_topic,
             format!("{root}/arm/actions/joint_position_sent")
         );
         assert_eq!(
-            config.actions[3 * index + 2].command_topic,
+            config.actions[5 * index + 3].command_topic,
             format!("{root}/gripper/actions/parallel_position_sent")
         );
+        let gripper = &config.actions[5 * index + 4];
+        assert_eq!(
+            gripper.command_topic,
+            format!("{root}/gripper/actions/parallel_width_and_enable")
+        );
+        assert_eq!(gripper.value_len, 2);
+        assert!(gripper.training);
     }
 }
 
@@ -100,8 +107,8 @@ fn two_motion_drivers_cannot_share_one_piper_can_bus() {
 #[test]
 fn collection_profiles_use_generic_actions_and_rgb_camera_channels() {
     for (text, width, camera_count) in [
-        (include_str!("../../config/xrobot-piper.toml"), 7, 0),
-        (include_str!("../../config/xrobot-piper-dual.toml"), 14, 3),
+        (include_str!("../../config/xrobot-piper.toml"), 8, 0),
+        (include_str!("../../config/xrobot-piper-dual.toml"), 16, 3),
         (include_str!("../../config/xrobot-nero.toml"), 8, 2),
     ] {
         let project: ProjectConfig = text.parse().unwrap();
@@ -147,9 +154,9 @@ fn explicit_recording_overrides_legacy_without_duplicate_streams() {
     let text = include_str!("../../config/xrobot-piper.toml");
     let project: ProjectConfig = text.parse().unwrap();
     let runtime = project.assembler_runtime_config_v2(text.into());
-    assert_eq!(runtime.actions.len(), 3);
+    assert_eq!(runtime.actions.len(), 5);
     // Selection no longer depends on the specific spelling of the action topic.
-    let renamed = text.replace("joint_position_sent", "custom_target");
+    let renamed = text.replace("joint_position_target", "custom_target");
     let project: ProjectConfig = renamed.parse().unwrap();
     let runtime = project.assembler_runtime_config_v2(renamed.clone());
     assert!(runtime
@@ -158,6 +165,10 @@ fn explicit_recording_overrides_legacy_without_duplicate_streams() {
         .any(|a| a.record_name() == "custom_target" && a.training && a.retain_previous_sample));
     let bad = text.replace("name = \"end_pose\"", "name = \"wrong\"");
     assert!(bad.parse::<ProjectConfig>().is_err());
+    assert!(text
+        .replace("value_len = 2", "value_len = 3")
+        .parse::<ProjectConfig>()
+        .is_err());
 }
 
 #[test]

@@ -1420,7 +1420,7 @@ mod tests {
         }
         let rows = crate::lerobot::build_episode_rows(&config, &episode);
         assert_eq!(rows.row_count(), 4);
-        assert!(rows.action_rows.iter().all(|row| row.len() == 14));
+        assert!(rows.action_rows.iter().all(|row| row.len() == 16));
         // Optional retained synthetic fixture for the official Python loader smoke test.
         if let Ok(export) = std::env::var("ROLLIO_TEST_EXPORT_DIR") {
             fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
@@ -1509,15 +1509,15 @@ mod tests {
     }
 
     #[test]
-    fn dual_piper_first_row_uses_prior_samples_and_keeps_sent_action_order() {
+    fn dual_piper_stages_following_park_and_retained_home_as_one_episode() {
         let text = include_str!("../../config/xrobot-piper-dual.toml");
         let project: rollio_types::config::ProjectConfig = text.parse().unwrap();
         let mut config = project.assembler_runtime_config_v2(text.into());
         config.cameras.clear();
         let mut manager = EpisodeManager::new(config.clone());
         let start = 1_000_000;
-        for tick in 0..22 {
-            if tick == 2 {
+        for tick in 0..=40 {
+            if tick == 1 {
                 manager.on_control_event(ControlEvent::RecordingStart {
                     episode_index: 0,
                     controller_ts_us: start,
@@ -1533,18 +1533,26 @@ mod tests {
                 );
             }
             for (i, action) in config.actions.iter().enumerate() {
-                let t = start - 5400 + tick * 5000 + i as u64 * 100;
-                manager.on_action(
-                    &action.channel_id,
-                    action.record_name(),
-                    t,
-                    vec![i as f64 + tick as f64; action.value_len as usize],
-                );
+                let t = start - 2000 + tick * 20_000 + i as u64 * 100;
+                let values = match action.record_name() {
+                    "joint_position_target" => {
+                        // Follow, then interpolate toward Home and retain zero.
+                        let target = i as f64 * (25_u64.saturating_sub(tick).min(15) as f64 / 15.0);
+                        vec![target; 6]
+                    }
+                    "parallel_width_and_enable" => vec![0.04, if tick < 10 { 1.0 } else { 0.0 }],
+                    // Physical gripper requests stop at Park. Raw arm sends
+                    // stop at the end of the trajectory and fixed hold.
+                    "parallel_position_sent" if tick >= 10 => continue,
+                    "joint_position_sent" if tick > 25 => continue,
+                    _ => vec![i as f64; action.value_len as usize],
+                };
+                manager.on_action(&action.channel_id, action.record_name(), t, values);
             }
         }
         manager.on_control_event(ControlEvent::RecordingStop {
             episode_index: 0,
-            controller_ts_us: start + 100_000,
+            controller_ts_us: start + 800_000,
         });
         manager.on_control_event(ControlEvent::EpisodeKeep { episode_index: 0 });
         let (sender, receiver) = mpsc::channel();
@@ -1553,11 +1561,18 @@ mod tests {
             panic!("stage expected")
         };
         let rows = crate::lerobot::build_episode_rows(&config, &episode);
-        assert_eq!(rows.row_count(), 3);
-        // Left arm/gripper at t-300/t-200, right arm at t, right gripper at t-4900.
+        assert_eq!(rows.row_count(), 24);
+        // The first row uses the real causal samples from before RecordingStart.
         assert_eq!(
             rows.action_rows[0],
-            [vec![2.0; 6], vec![3.0], vec![5.0; 6], vec![5.0]].concat()
+            [vec![2.0; 6], vec![0.04, 1.0], vec![7.0; 6], vec![0.04, 1.0]].concat()
+        );
+        assert!(rows.action_rows[10][0] > 0.0 && rows.action_rows[10][0] < 2.0);
+        assert_eq!(rows.action_rows[10][7], 0.0);
+        assert_eq!(rows.action_rows[10][15], 0.0);
+        assert_eq!(
+            rows.action_rows[23],
+            [vec![0.0; 6], vec![0.04, 0.0], vec![0.0; 6], vec![0.04, 0.0]].concat()
         );
         assert_eq!(
             rows.observation_columns["piper_left/arm/joint_position"][0],

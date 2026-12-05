@@ -50,6 +50,7 @@ class PositionController(ArmController):
         if frequency_hz < 20:
             raise MotionError("position host frequency must be in 20..250 Hz")
         self.on_follow_command_sent = None
+        self.on_position_command_sent = None
         self.frequency_hz = frequency_hz
         self.diagnostics = LoopDiagnostics(frequency_hz)
         self.target_cache = None
@@ -150,13 +151,15 @@ class PositionController(ArmController):
             schedule.wait(stop)
             self.diagnostics.missed_slots = schedule.missed_slots
 
-    def _send_position(self, measured, command, limits):
+    def _send_position(self, measured, command, limits, *, record=True):
         reference = measured if self._last_sent_command is None else self._last_sent_command
         reference = limits.clip(reference, "command reference")
         command = limits.clip(command, "requested command")
         command = limits.clip(clamp_joint_step(command, reference), "bounded command")
         self._backend.send(command)
         self._last_sent_command = command
+        if record and self.on_position_command_sent is not None:
+            self.on_position_command_sent(command)
         return command
 
     def _send_record(self, measured, command, goal, previous, limits):
@@ -318,7 +321,9 @@ class PositionController(ArmController):
         with contextlib.suppress(Exception):
             state = self._backend.read()
             if all(state.enabled) and state.can_joint_mode:
-                self._send_position(state.positions, state.positions, trajectory.limits)
+                self._send_position(
+                    state.positions, state.positions, trajectory.limits, record=False
+                )
 
     def _handle_failure(self, trajectory, exc):
         self._hold_measured_position(trajectory)

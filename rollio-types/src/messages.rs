@@ -956,6 +956,31 @@ impl TeleopGate {
     pub fn permits_motion(&self) -> bool {
         self.engaged != 0 && self.tracking_valid != 0 && self.filter_valid != 0
     }
+
+    pub fn group_permit(
+        timestamp_us: u64,
+        sequence: u64,
+        permits_motion: bool,
+        continue_recording: bool,
+    ) -> Self {
+        let enabled = u8::from(permits_motion);
+        Self {
+            timestamp_us,
+            sequence,
+            engaged: enabled,
+            tracking_valid: enabled,
+            filter_valid: enabled,
+            // The first reserved byte of group permits distinguishes an operator
+            // A+B transition from a fault without changing the shared-memory layout.
+            reserved: [u8::from(continue_recording), 0, 0, 0],
+            ..Self::default()
+        }
+    }
+
+    /// Only for group permits. Starting a new recording still requires motion permit.
+    pub fn permits_recording_continuation(&self) -> bool {
+        self.permits_motion() || self.reserved[0] == 1
+    }
 }
 
 #[derive(Debug, Clone, Copy, ZeroCopySend)]

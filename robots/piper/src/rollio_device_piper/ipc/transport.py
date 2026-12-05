@@ -115,6 +115,13 @@ class MotionIpc(ReadOnlyIpc):
                     if channel in self.channel_order:
                         service = self._open(f"{config.bus_root}/{channel}/actions/{kind}", payload)
                         self.publishers[channel, kind] = service.publisher_builder().create()
+            if config.motion.record_home_training_actions:
+                for channel, kind, payload in (
+                    ("arm", "joint_position_target", JointVector15),
+                    ("gripper", "parallel_width_and_enable", ParallelVector2),
+                ):
+                    service = self._open(f"{config.bus_root}/{channel}/actions/{kind}", payload)
+                    self.publishers[channel, kind] = service.publisher_builder().create()
             for kind, payload in (("joint_position", JointVector15), ("end_pose", Pose7)):
                 service = self._open(command_topic(config.bus_root, kind), payload)
                 self.command_subscribers[kind] = service.subscriber_builder().create()
@@ -153,6 +160,19 @@ class MotionIpc(ReadOnlyIpc):
         send(
             self.publishers["gripper", "parallel_position_sent"],
             ParallelVector2.from_values(timestamp_us, [width]),
+        )
+
+    def publish_training_actions(self, timestamp_us, joints, width, gripper_active):
+        send(
+            self.publishers["arm", "joint_position_target"],
+            JointVector15.from_values(timestamp_us, joints),
+        )
+        self.publish_training_gripper(timestamp_us, width, gripper_active)
+
+    def publish_training_gripper(self, timestamp_us, width, gripper_active):
+        send(
+            self.publishers["gripper", "parallel_width_and_enable"],
+            ParallelVector2.from_values(timestamp_us, [width, float(gripper_active)]),
         )
 
     def poll_gripper_target(self):

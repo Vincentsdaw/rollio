@@ -2737,6 +2737,9 @@ pub struct ActionRecordConfig {
     pub source: ActionRecordSource,
     pub kind: RobotCommandKind,
     pub name: String,
+    /// Derived parallel streams may use both values of the IPC payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_len: Option<u32>,
     #[serde(default = "default_enabled_true")]
     pub training: bool,
     /// Keep the last real sample preceding RecordingStart for causal resampling.
@@ -3046,6 +3049,15 @@ impl ChannelPairingConfig {
                 if follower.dof.unwrap_or_default() == 0 {
                     return Err(ConfigError::Validation(
                         "record_actions requires follower dof".into(),
+                    ));
+                }
+                if record.value_len.is_some_and(|len| {
+                    record.source != ActionRecordSource::Action
+                        || record.kind != RobotCommandKind::ParallelPosition
+                        || !(1..=MAX_PARALLEL as u32).contains(&len)
+                }) {
+                    return Err(ConfigError::Validation(
+                        "record_actions value_len is only supported for derived parallel_position actions and must fit the IPC payload".into(),
                     ));
                 }
             }
@@ -5501,12 +5513,12 @@ impl ProjectConfig {
                             training: record.training,
                             retain_previous_sample: record.retain_previous_sample,
                             max_age_ms: record.max_age_ms,
-                            value_len: match record.kind {
+                            value_len: record.value_len.unwrap_or(match record.kind {
                                 RobotCommandKind::EndPose => 7,
                                 RobotCommandKind::ParallelPosition
                                 | RobotCommandKind::ParallelMit => dof.min(MAX_PARALLEL as u32),
                                 _ => dof,
-                            },
+                            }),
                         })
                         .collect();
                 }

@@ -53,6 +53,7 @@ limits_report = "robots/piper/device-info.json"
 controller = "js"
 allow_enable = true
 record_sent_actions = true
+record_home_training_actions = true
 home_on_start = true
 home_on_exit = true
 # Width command 0x159 enables the gripper at this SDK torque setting.
@@ -99,7 +100,8 @@ leader_state = "pose"
 follower_command = "end_pose"
 record_actions = [
   { source = "command", kind = "end_pose", name = "end_pose", training = false },
-  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true, max_age_ms = 100 },
+  { source = "action", kind = "joint_position", name = "joint_position_sent", training = false, retain_previous_sample = true },
+  { source = "action", kind = "joint_position", name = "joint_position_target", retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "grip"
 control_group = "right_arm"
@@ -117,7 +119,8 @@ mapping = "parallel"
 leader_state = "pose"
 follower_command = "parallel_position"
 record_actions = [
-  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true, max_age_ms = 100 },
+  { source = "action", kind = "parallel_position", name = "parallel_position_sent", training = false, retain_previous_sample = true },
+  { source = "action", kind = "parallel_position", name = "parallel_width_and_enable", value_len = 2, retain_previous_sample = true, max_age_ms = 100 },
 ]
 leader_input = "trigger"
 control_group = "right_arm"

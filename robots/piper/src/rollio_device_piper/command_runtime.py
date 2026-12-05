@@ -22,6 +22,7 @@ PARK = 5
 HOME_RAD = (0.0,) * 6
 MAX_COMMAND_AGE_US = 200_000
 MAX_FUTURE_US = 50_000
+HOME_HOLD_ACTION_PERIOD_S = 0.02
 
 
 class _SessionStop:
@@ -33,10 +34,11 @@ class _SessionStop:
 
     def is_set(self):
         self.runtime.poll_events()
-        if (
-            self.expected == PARK or self.runtime.entry_us is None
-        ) and not self.runtime.pump.step():
-            self.runtime.stop.set()
+        if self.expected == PARK or self.runtime.entry_us is None:
+            if not self.runtime.pump.step():
+                self.runtime.stop.set()
+            elif self.expected == COMMAND_FOLLOWING:
+                self.runtime._publish_held_home_target()
         return self.runtime.stop.is_set() or self.runtime.requested_mode != self.expected
 
     def wait(self, duration):
@@ -100,7 +102,7 @@ class ArmCommandRuntime:
             clock=clock,
             frequency_hz=config.arm.control_frequency_hz,
         )
-        if config.motion.record_sent_actions:
+        if config.motion.record_sent_actions and not config.motion.record_home_training_actions:
             self.controller.on_follow_command_sent = lambda joints: self.ipc.publish_sent_joints(
                 round(self.wall_clock() * 1_000_000), joints
             )
@@ -112,6 +114,9 @@ class ArmCommandRuntime:
         self.gripper_requested = bool(config.gripper and config.gripper.mode == "command-following")
         self.gripper_entry_us = None
         self.gripper_active = False
+        self._last_sent_width_m = 0.0
+        self._held_home_target = None
+        self._next_home_hold_action_at = 0.0
         self.entry_us = None
         self.last_stamps = {}
         self.rejected_commands = 0
@@ -166,16 +171,20 @@ class ArmCommandRuntime:
                 or self.requested_mode != COMMAND_FOLLOWING
                 or not self.gripper_requested
             ):
-                self._leave_gripper()
+                self._leave_gripper(record_training=not self.stop.is_set())
                 self.ipc.poll_gripper_target()
         elif self.config.gripper is not None:
             # The legacy arm-only motion configuration still drains read-only mode requests.
             self.ipc.poll_mode_change("gripper")
 
-    def _leave_gripper(self):
+    def _leave_gripper(self, *, record_training=False):
         if self.gripper_active:
             self.backend.disable_gripper()
             self.gripper_active = False
+            if record_training and self.config.motion.record_home_training_actions:
+                self.ipc.publish_training_gripper(
+                    round(self.wall_clock() * 1_000_000), self._last_sent_width_m, False
+                )
         if self.gripper_entry_us is not None:
             self.gripper_entry_us = None
             self._report_gripper_mode(DISABLED)
@@ -208,9 +217,37 @@ class ArmCommandRuntime:
         self.gripper_active = True
         self.backend.send_gripper_width(width, self.config.motion.gripper_effort_nm)
         if self.config.motion.record_sent_actions:
-            self.ipc.publish_sent_width(
-                round(self.wall_clock() * 1_000_000), round(width * 1_000_000) / 1_000_000
-            )
+            timestamp_us = round(self.wall_clock() * 1_000_000)
+            self._last_sent_width_m = round(width * 1_000_000) / 1_000_000
+            self.ipc.publish_sent_width(timestamp_us, self._last_sent_width_m)
+            if self.config.motion.record_home_training_actions:
+                self.ipc.publish_training_gripper(timestamp_us, self._last_sent_width_m, True)
+
+    def _record_position_command(self, joints):
+        self._held_home_target = None
+        timestamp_us = round(self.wall_clock() * 1_000_000)
+        self.ipc.publish_sent_joints(timestamp_us, joints)
+        self._publish_training_actions(timestamp_us, joints)
+
+    def _publish_training_actions(self, timestamp_us, joints):
+        self.ipc.publish_training_actions(
+            timestamp_us, joints, self._last_sent_width_m, self.gripper_active
+        )
+
+    def _publish_held_home_target(self):
+        if self._held_home_target is None or self.stop.is_set():
+            return
+        now = self.clock()
+        if now < self._next_home_hold_action_at:
+            return
+        state = self.backend.read()
+        if not all(state.enabled) or not state.can_joint_mode:
+            self._held_home_target = None
+            return
+        # PiPER retains the last Home target. Emit effective setpoint telemetry
+        # while feedback is healthy, without sending a new CAN command.
+        self._publish_training_actions(round(self.wall_clock() * 1_000_000), self._held_home_target)
+        self._next_home_hold_action_at = now + HOME_HOLD_ACTION_PERIOD_S
 
     def _fresh(self, kind, msg, entry_us=None):
         if msg is None:
@@ -266,7 +303,9 @@ class ArmCommandRuntime:
             _six(state.positions, "exit feedback")
             if not all(state.enabled) or not state.can_joint_mode:
                 raise MotionError("cannot hold after following: motor enable/control mode changed")
-            self.controller._send_position(state.positions, state.positions, self.limits)
+            command = self.controller._send_position(
+                state.positions, state.positions, self.limits, record=False
+            )
         except BaseException as exc:
             try:
                 self.backend.request_stop()
@@ -277,6 +316,8 @@ class ArmCommandRuntime:
             raise MotionError(
                 f"exit hold failed: {exc}; stop requested (no automatic reset)"
             ) from exc
+        if self.config.motion.record_home_training_actions and not self.stop.is_set():
+            self._record_position_command(command)
 
     def session_summary(self, final_feedback):
         """Snapshot after following, preserving commands BEFORE exit hold."""
@@ -330,6 +371,7 @@ class ArmCommandRuntime:
             self._leave_gripper()
 
     def _lifecycle_home(self, reason):
+        self.controller.on_position_command_sent = None
         self.report_mode(PARK)
         print(f"PiPER {reason}: returning to Home {HOME_RAD}", file=sys.stderr)
         summary = self.controller.return_home(
@@ -344,6 +386,8 @@ class ArmCommandRuntime:
         print(f"PiPER {reason} Home: " + json.dumps(summary, allow_nan=False), file=sys.stderr)
 
     def _run(self):
+        if self.config.motion.record_home_training_actions:
+            self.controller.on_position_command_sent = self._record_position_command
         self.report_mode(DISABLED)
         while not self.stop.is_set():
             self.poll_events()
@@ -354,6 +398,7 @@ class ArmCommandRuntime:
                 if not self.pump.step():
                     self.stop.set()
                     break
+                self._publish_held_home_target()
                 self.stop.wait(min(0.005, self.pump.wait_s()))
                 continue
             self.ipc.poll_targets()
@@ -380,6 +425,8 @@ class ArmCommandRuntime:
                     self.last_summary["parking"] = self.controller.return_home(
                         self.limits, HOME_RAD, _SessionStop(self, PARK)
                     )
+                    if self.config.motion.record_home_training_actions:
+                        self._held_home_target = self.controller._last_sent_command
                     self.requested_mode = DISABLED
             except BaseException:
                 # An IPC publishing failure must not replace the original
