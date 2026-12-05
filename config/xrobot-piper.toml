@@ -5,6 +5,12 @@ mode = "teleop"
 format = "lerobot-v2.1"
 fps = 30
 
+# Causal resampling to one shared training timeline; source data remains in raw/.
+[episode.lerobot]
+state_fields = ["piper/arm/joint_position", "piper/gripper/parallel_position"]
+camera_max_age_ms = 80
+state_max_age_ms = 100
+
 [visualizer]
 port = 19090
 
@@ -89,6 +95,8 @@ members = [
   { device = "piper", channel_type = "gripper", disabled_settle_ms = 3000 },
 ]
 
+# Sent actions are event records: retain the last actual target through operator
+# Park/Disabled holds. Home publishes its actual sent joint targets as well.
 [[pairings]]
 leader_device = "xrobot"
 leader_channel_type = "right_controller"
@@ -99,7 +107,7 @@ leader_state = "pose"
 follower_command = "end_pose"
 record_actions = [
   { source = "command", kind = "end_pose", name = "end_pose", training = false },
-  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true, max_age_ms = 100 },
+  { source = "action", kind = "joint_position", name = "joint_position_sent", retain_previous_sample = true },
 ]
 leader_input = "grip"
 control_group = "right_arm"
@@ -117,7 +125,7 @@ mapping = "parallel"
 leader_state = "pose"
 follower_command = "parallel_position"
 record_actions = [
-  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true, max_age_ms = 100 },
+  { source = "action", kind = "parallel_position", name = "parallel_position_sent", retain_previous_sample = true },
 ]
 leader_input = "trigger"
 control_group = "right_arm"
@@ -130,4 +138,4 @@ staging_dir = "/dev/shm/rollio-xrobot-piper"
 
 [storage]
 backend = "local"
-output_path = "./output/xrobot-piper-v21"
+output_path = "./output/xrobot-piper-v21-aligned_ab_continue"

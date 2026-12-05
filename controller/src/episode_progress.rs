@@ -3,7 +3,7 @@ use rollio_types::messages::{ControlEvent, EpisodeDropped, EpisodeStored};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SAVE_WARNING_AFTER: Duration = Duration::from_secs(10);
@@ -11,6 +11,14 @@ const SAVE_WARNING_AFTER: Duration = Duration::from_secs(10);
 pub(crate) struct EpisodeProgress {
     log: Option<File>,
     awaiting: BTreeMap<u32, (Instant, bool)>,
+    dataset: Option<DatasetProgress>,
+}
+
+struct DatasetProgress {
+    root: PathBuf,
+    next_index: u32,
+    // Keys remain unique IPC attempt IDs; values are user-visible saved IDs.
+    attempts: BTreeMap<u32, u32>,
 }
 
 impl EpisodeProgress {
@@ -23,7 +31,55 @@ impl EpisodeProgress {
         Ok(Self {
             log: Some(log),
             awaiting: BTreeMap::new(),
+            dataset: None,
         })
+    }
+
+    pub(crate) fn track_dataset(
+        &mut self,
+        root: PathBuf,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let next_index = next_dataset_index(&root)?;
+        self.dataset = Some(DatasetProgress {
+            root,
+            next_index,
+            attempts: BTreeMap::new(),
+        });
+        Ok(())
+    }
+
+    fn episode_label(&self, attempt: u32) -> String {
+        match &self.dataset {
+            Some(dataset) => match dataset.attempts.get(&attempt) {
+                Some(index) => format!("dataset_episode={index}"),
+                None => "dataset_episode=unknown".into(),
+            },
+            None => format!("episode={attempt}"),
+        }
+    }
+
+    fn prepare_dataset_episode(&mut self, attempt: u32) {
+        let Some(dataset) = &mut self.dataset else {
+            return;
+        };
+        // Re-read disk so discards, failed saves and deletions never consume an ID.
+        let scan = next_dataset_index(&dataset.root);
+        if let Ok(index) = &scan {
+            dataset.next_index = *index;
+        }
+        let mut index = dataset.next_index;
+        // A prior Keep may still be in flight when another recording starts.
+        for pending in self.awaiting.keys() {
+            if let Some(reserved) = dataset.attempts.get(pending) {
+                index = index.max(reserved.saturating_add(1));
+            }
+        }
+        dataset.attempts.insert(attempt, index);
+        if let Err(error) = scan {
+            self.report(format!(
+                "WARNING cannot refresh dataset episode number: {error}"
+            ));
+        }
     }
 
     pub(crate) fn report(&mut self, message: impl AsRef<str>) {
@@ -47,21 +103,34 @@ impl EpisodeProgress {
                 episode_index,
                 controller_ts_us,
             } => {
-                self.report(format!("[RECORDING] episode={episode_index} start_us={controller_ts_us}; X stops recording"));
+                self.prepare_dataset_episode(episode_index);
+                self.report(format!(
+                    "[RECORDING] {} start_us={controller_ts_us}; X stops recording",
+                    self.episode_label(episode_index)
+                ));
             }
             ControlEvent::RecordingStop {
                 episode_index,
                 controller_ts_us,
             } => {
-                self.report(format!("[PENDING] episode={episode_index} stop_us={controller_ts_us}; recording stopped; X confirms save"));
+                self.report(format!(
+                    "[PENDING] {} stop_us={controller_ts_us}; recording stopped; X confirms save",
+                    self.episode_label(episode_index)
+                ));
             }
             ControlEvent::EpisodeKeep { episode_index } => {
                 self.awaiting.entry(episode_index).or_insert((now, false));
-                self.report(format!("[SAVING] episode={episode_index}; save requested; waiting for storage confirmation"));
+                self.report(format!(
+                    "[SAVING] {}; save requested; waiting for storage confirmation",
+                    self.episode_label(episode_index)
+                ));
             }
             ControlEvent::EpisodeDiscard { episode_index } => {
                 self.awaiting.remove(&episode_index);
-                self.report(format!("[DISCARDED] episode={episode_index}"));
+                self.report(format!("[DISCARDED] {}", self.episode_label(episode_index)));
+                if let Some(dataset) = &mut self.dataset {
+                    dataset.attempts.remove(&episode_index);
+                }
             }
             _ => {}
         }
@@ -69,20 +138,40 @@ impl EpisodeProgress {
 
     pub(crate) fn stored(&mut self, event: &EpisodeStored) {
         self.awaiting.remove(&event.episode_index);
+        if let Some(dataset) = &mut self.dataset {
+            // Use storage's persisted mapping, rather than interpreting the receipt's
+            // IPC attempt ID as a saved ID. Last match wins across session restarts.
+            match stored_dataset_index(Path::new(event.output_path.as_str()), event.episode_index) {
+                Ok(Some(index)) => {
+                    dataset.attempts.insert(event.episode_index, index);
+                    dataset.next_index = index.saturating_add(1);
+                }
+                Ok(None) => self.report("WARNING storage receipt has no dataset episode mapping"),
+                Err(error) => self.report(format!(
+                    "WARNING cannot read saved episode mapping: {error}"
+                )),
+            }
+        }
         self.report(format!(
-            "[SAVED] episode={} output={}",
-            event.episode_index,
+            "[SAVED] {} output={}",
+            self.episode_label(event.episode_index),
             event.output_path.as_str()
         ));
+        if let Some(dataset) = &mut self.dataset {
+            dataset.attempts.remove(&event.episode_index);
+        }
     }
 
     pub(crate) fn dropped(&mut self, event: &EpisodeDropped) {
         self.awaiting.remove(&event.episode_index);
         self.report(format!(
-            "[NOT SAVED] episode={} assembler_reason={}; inspect assembler.log",
-            event.episode_index,
+            "[NOT SAVED] {} assembler_reason={}; inspect assembler.log",
+            self.episode_label(event.episode_index),
             event.reason.as_str()
         ));
+        if let Some(dataset) = &mut self.dataset {
+            dataset.attempts.remove(&event.episode_index);
+        }
     }
 
     pub(crate) fn check_waiting(&mut self, now: Instant) {
@@ -94,21 +183,193 @@ impl EpisodeProgress {
             }
         }
         for index in notices {
-            self.report(format!("[SAVING] episode={index}; no storage confirmation after 10s; save not yet confirmed; inspect assembler.log and storage.log"));
+            self.report(format!("[SAVING] {}; no storage confirmation after 10s; save not yet confirmed; inspect assembler.log and storage.log", self.episode_label(index)));
         }
     }
 
     pub(crate) fn report_unfinished(&mut self) {
         for index in self.awaiting.keys().copied().collect::<Vec<_>>() {
-            self.report(format!("[UNCONFIRMED] episode={index}; shutdown started before storage confirmation; preserve staging data and logs"));
+            self.report(format!("[UNCONFIRMED] {}; shutdown started before storage confirmation; preserve staging data and logs", self.episode_label(index)));
         }
     }
+}
+
+fn next_dataset_index(root: &Path) -> Result<u32, Box<dyn std::error::Error>> {
+    if !root.is_dir() {
+        return Ok(0);
+    }
+    Ok(
+        crate::dataset_resume::lerobot_resume_hint_if_episodes_exist(root)?
+            .map_or(0, |hint| hint.next_episode_index),
+    )
+}
+
+fn stored_dataset_index(
+    root: &Path,
+    attempt: u32,
+) -> Result<Option<u32>, Box<dyn std::error::Error>> {
+    let text = fs::read_to_string(root.join("meta/episodes.jsonl"))?;
+    for line in text.lines().rev().filter(|line| !line.trim().is_empty()) {
+        let value: serde_json::Value = serde_json::from_str(line)?;
+        if value["controller_episode_index"].as_u64() == Some(u64::from(attempt)) {
+            return Ok(Some(u32::try_from(
+                value["episode_index"]
+                    .as_u64()
+                    .ok_or("invalid saved episode_index")?,
+            )?));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rollio_types::messages::{FixedString256, FixedString64};
+
+    fn start(feedback: &mut EpisodeProgress, attempt: u32, now: Instant) {
+        feedback.control(
+            ControlEvent::RecordingStart {
+                episode_index: attempt,
+                controller_ts_us: 100,
+            },
+            now,
+        );
+    }
+
+    fn persist(root: &Path, attempt: u32, saved: u32) {
+        fs::create_dir_all(root.join("meta")).unwrap();
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join("meta/episodes.jsonl"))
+            .unwrap();
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({
+                "episode_index": saved, "controller_episode_index": attempt,
+            })
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn discarded_and_failed_attempts_keep_zero_until_a_successful_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dataset");
+        let mut feedback = EpisodeProgress::new(dir.path()).unwrap();
+        feedback.track_dataset(root.clone()).unwrap();
+        let now = Instant::now();
+        // Use the real lifecycle: IPC IDs advance even though dataset IDs do not.
+        let mut lifecycle = crate::episode::EpisodeLifecycle::default();
+        for _ in 0..2 {
+            for command in [
+                rollio_types::messages::EpisodeCommand::Trigger,
+                rollio_types::messages::EpisodeCommand::Abort,
+            ] {
+                for event in lifecycle.handle_command(command, now) {
+                    feedback.control(event, now);
+                }
+            }
+        }
+        assert_eq!(lifecycle.next_episode_index(), 2);
+        for _ in 0..3 {
+            for event in
+                lifecycle.handle_command(rollio_types::messages::EpisodeCommand::Trigger, now)
+            {
+                feedback.control(event, now);
+            }
+        }
+        feedback.check_waiting(now + Duration::from_secs(11));
+        feedback.dropped(&EpisodeDropped {
+            episode_index: 2,
+            reason: FixedString64::new("stage_error"),
+        });
+        for _ in 0..3 {
+            for event in
+                lifecycle.handle_command(rollio_types::messages::EpisodeCommand::Trigger, now)
+            {
+                feedback.control(event, now);
+            }
+        }
+        persist(&root, 3, 0);
+        feedback.stored(&EpisodeStored {
+            episode_index: 3,
+            output_path: FixedString256::new(root.to_str().unwrap()),
+        });
+        for event in lifecycle.handle_command(rollio_types::messages::EpisodeCommand::Trigger, now)
+        {
+            feedback.control(event, now);
+        }
+        let text = fs::read_to_string(dir.path().join("controller-episodes.log")).unwrap();
+        assert_eq!(text.matches("[RECORDING] dataset_episode=0 ").count(), 4);
+        for state in ["PENDING", "DISCARDED", "SAVING", "NOT SAVED", "SAVED"] {
+            assert!(
+                text.contains(&format!("[{state}] dataset_episode=0")),
+                "{text}"
+            );
+        }
+        assert!(text.contains("[RECORDING] dataset_episode=1 "));
+        assert!(!text.contains("dataset_episode=unknown"));
+        assert!(!text.contains(" episode="));
+    }
+
+    #[test]
+    fn resume_uses_sparse_max_and_refreshes_after_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dataset");
+        let chunk = root.join("data/chunk-000");
+        fs::create_dir_all(&chunk).unwrap();
+        let artifact = chunk.join("episode_000008.parquet");
+        fs::write(&artifact, []).unwrap();
+        let mut feedback = EpisodeProgress::new(dir.path()).unwrap();
+        feedback.track_dataset(root).unwrap();
+        let now = Instant::now();
+        start(&mut feedback, 42, now);
+        feedback.control(ControlEvent::EpisodeDiscard { episode_index: 42 }, now);
+        fs::remove_file(artifact).unwrap();
+        start(&mut feedback, 43, now);
+        let text = fs::read_to_string(dir.path().join("controller-episodes.log")).unwrap();
+        assert!(text.contains("[RECORDING] dataset_episode=9 "));
+        assert!(text.contains("[RECORDING] dataset_episode=0 "));
+    }
+
+    #[test]
+    fn actual_saved_mapping_wins_and_late_failure_keeps_its_own_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dataset");
+        let mut feedback = EpisodeProgress::new(dir.path()).unwrap();
+        feedback.track_dataset(root.clone()).unwrap();
+        let now = Instant::now();
+        start(&mut feedback, 100, now);
+        feedback.control(ControlEvent::EpisodeKeep { episode_index: 100 }, now);
+        start(&mut feedback, 101, now);
+        // A late failure belongs to the previous attempt, not the current one.
+        feedback.dropped(&EpisodeDropped {
+            episode_index: 100,
+            reason: FixedString64::new("stage_error"),
+        });
+        feedback.control(ControlEvent::EpisodeKeep { episode_index: 101 }, now);
+        persist(&root, 101, 0);
+        feedback.stored(&EpisodeStored {
+            episode_index: 101,
+            output_path: FixedString256::new(root.to_str().unwrap()),
+        });
+        start(&mut feedback, 102, now);
+        let text = fs::read_to_string(dir.path().join("controller-episodes.log")).unwrap();
+        assert!(text.contains("[NOT SAVED] dataset_episode=0 "));
+        assert!(text.contains("[SAVED] dataset_episode=0 "));
+        assert_eq!(text.matches("[RECORDING] dataset_episode=1 ").count(), 2);
+    }
+
+    #[test]
+    fn latest_saved_mapping_is_used_if_attempt_ids_repeat_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        persist(dir.path(), 5, 2);
+        persist(dir.path(), 5, 6);
+        assert_eq!(stored_dataset_index(dir.path(), 5).unwrap(), Some(6));
+    }
 
     #[test]
     fn keep_is_not_reported_saved_and_wait_is_visible_until_real_receipt() {

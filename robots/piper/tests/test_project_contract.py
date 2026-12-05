@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,11 @@ class ProjectContractTests(unittest.TestCase):
         self.assertEqual(device["channels"][0]["recorded_states"], ["joint_position"])
 
     def test_xrobot_piper_project_matches_trigger_and_tcp_endpoints(self):
-        project = tomllib.loads(PROJECT.with_name("xrobot-piper.toml").read_text())
+        root = PACKAGE.parents[1]
+        render = runpy.run_path(str(root / "scripts/configure_piper_host.py"))["render"]
+        project = tomllib.loads(
+            render(PROJECT.with_name("xrobot-piper.toml").read_text(), root, "debug")
+        )
         device = parse_runtime_config(project["devices"][1])
         arm, gripper = project["pairings"]
         self.assertEqual((device.arm.mode, device.gripper.mode), ("disabled", "disabled"))

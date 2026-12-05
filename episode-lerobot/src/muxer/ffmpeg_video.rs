@@ -75,7 +75,20 @@ pub fn write_stream(target: &Path, stream: &RecordingStreamBuffer) -> Result<(),
             }
         }
     }
-    output.write_header()?;
+    // MP4's default movie timescale is 1000 Hz. Its edit list rounds a
+    // nonzero first PTS to milliseconds even when the video track uses us.
+    // Preserve the recording-start offset as well as inter-frame timing.
+    if target
+        .extension()
+        .is_some_and(|extension| extension == "mp4")
+    {
+        let mut options = ffmpeg::Dictionary::new();
+        options.set("movie_timescale", "1000000");
+        options.set("video_track_timescale", "1000000");
+        output.write_header_with(options)?;
+    } else {
+        output.write_header()?;
+    }
     let stream_time_base = output
         .stream(stream_index)
         .ok_or("missing video stream after write_header")?
@@ -86,14 +99,12 @@ pub fn write_stream(target: &Path, stream: &RecordingStreamBuffer) -> Result<(),
         config.time_base_den.max(1) as i32,
     );
 
-    for record in &stream.packets {
+    for (index, record) in stream.packets.iter().enumerate() {
         let mut packet = ffmpeg::Packet::copy(&record.payload);
         packet.set_stream(stream_index);
         packet.set_pts(Some(record.header.pts_us));
         packet.set_dts(Some(record.header.dts_us));
-        if record.header.duration_us > 0 {
-            packet.set_duration(record.header.duration_us);
-        }
+        packet.set_duration(packet_duration(stream, index));
         if record.header.is_keyframe() {
             packet.set_flags(ffmpeg::packet::Flags::KEY);
         }
@@ -102,6 +113,32 @@ pub fn write_stream(target: &Path, stream: &RecordingStreamBuffer) -> Result<(),
     }
     output.write_trailer()?;
     Ok(())
+}
+
+// libx264 may return duration=0. MP4 then ends its edit list at the last
+// frame's PTS and that frame is discarded on demux. Infer only missing sample
+// durations in encoder ticks; never change the actual PTS/DTS or source times.
+fn packet_duration(stream: &RecordingStreamBuffer, index: usize) -> i64 {
+    let header = &stream.packets[index].header;
+    if header.duration_us > 0 {
+        return header.duration_us;
+    }
+    let next_delta = stream
+        .packets
+        .get(index + 1)
+        .and_then(|next| next.header.dts_us.checked_sub(header.dts_us))
+        .filter(|delta| *delta > 0);
+    let previous_delta = index
+        .checked_sub(1)
+        .and_then(|previous| {
+            header
+                .dts_us
+                .checked_sub(stream.packets[previous].header.dts_us)
+        })
+        .filter(|delta| *delta > 0);
+    // A single sample has no measurable cadence. One tick makes it visible
+    // without inventing a camera frame rate or another captured sample.
+    next_delta.or(previous_delta).unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -165,6 +202,95 @@ pub(crate) mod tests {
         );
 
         let _ = fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn mp4_preserves_submillisecond_start_offsets_and_packet_timestamps(
+    ) -> Result<(), Box<dyn Error>> {
+        let original =
+            build_annex_b_h264_stream()?.expect("libx264 required for recording regression");
+        let dir = temp_dir("rollio-mp4-submillisecond")?;
+        for offset in [1_i64, 731, 14_731, 19_217, 34_589, 999_999] {
+            let mut stream = original.clone();
+            for packet in &mut stream.packets {
+                packet.header.pts_us += offset;
+                packet.header.dts_us += offset;
+                packet.header.source_timestamp_us += offset as u64;
+            }
+            let path = dir.join(format!("offset-{offset}.mp4"));
+            write_stream(&path, &stream)?;
+            let decoded = crate::aligned_video::timestamps(&path)?;
+            let expected = stream
+                .packets
+                .iter()
+                .map(|p| p.header.pts_us)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                decoded, expected,
+                "container changed PTS for offset {offset}"
+            );
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn mp4_preserves_frames_when_encoder_omits_packet_duration() -> Result<(), Box<dyn Error>> {
+        let original = build_annex_b_h264_stream()?.expect("libx264 required");
+        let dir = temp_dir("rollio-mp4-zero-duration")?;
+        for count in [4, 1] {
+            let mut stream = original.clone();
+            stream.packets.truncate(count);
+            for packet in &mut stream.packets {
+                packet.header.duration_us = 0;
+                packet.header.pts_us += 14_731;
+                packet.header.dts_us += 14_731;
+            }
+            let path = dir.join(format!("count-{count}.mp4"));
+            write_stream(&path, &stream)?;
+            let decoded = crate::aligned_video::timestamps(&path)?;
+            let expected = stream
+                .packets
+                .iter()
+                .map(|p| p.header.pts_us)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                decoded,
+                expected,
+                "zero-duration packets lost frames: {}",
+                path.display()
+            );
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn missing_duration_uses_variable_decode_intervals_and_keeps_explicit_duration(
+    ) -> Result<(), Box<dyn Error>> {
+        let mut stream = build_annex_b_h264_stream()?.expect("libx264 required");
+        for (packet, pts) in stream.packets.iter_mut().zip([14731, 48065, 81410, 114780]) {
+            packet.header.pts_us = pts;
+            packet.header.dts_us = pts;
+            packet.header.duration_us = 0;
+        }
+        assert_eq!(
+            (0..4)
+                .map(|i| packet_duration(&stream, i))
+                .collect::<Vec<_>>(),
+            vec![33334, 33345, 33370, 33370]
+        );
+        let dir = temp_dir("rollio-mp4-variable-duration")?;
+        let path = dir.join("source.mp4");
+        write_stream(&path, &stream)?;
+        assert_eq!(
+            crate::aligned_video::timestamps(&path)?,
+            vec![14731, 48065, 81410, 114780]
+        );
+        stream.packets[3].header.duration_us = 12345;
+        assert_eq!(packet_duration(&stream, 3), 12345);
+        fs::remove_dir_all(dir)?;
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 # Rollio PiPER 双臂与三相机采集使用指南
 
-更新日期：2026-12-02。
+更新日期：2026-12-05。
 
 适用组合：XRoboToolkit 头显及手柄、两台 PiPER、两台腕部 RealSense D405、第三视角 LRCP IMX586 USB 摄像头。采用 LeRobot v2.1、30 Hz 机器人数据和三路 640×480@30 RGB 视频，不录深度。
 
@@ -137,7 +137,7 @@ ls -l /dev/v4l/by-id/
 v4l2-ctl -d /dev/video14 --list-formats-ext
 ```
 
-模板现已使用原测试机确认的 `/dev/v4l/by-id/usb-RXSX_Technology_Co.__Ltd._LRCP_imx586_RXSX-video-index0`。`/dev/video14` 只是原测试机的捕获节点，插拔或换机可能变化。找到 IMX586 的实际视频捕获节点后，优先把 `third_person.id` 改为对应的 `/dev/v4l/by-id/...` 稳定路径，并对该路径运行格式查询。
+当前模板保留本机配置的 `/dev/v4l/by-id/usb-HHWei_Technology_Co.__Ltd._USB_48W_Camera_HHW001-video-index0`；其他主机必须按实际设备核对。`/dev/video14` 只是原测试机的捕获节点，插拔或换机可能变化。找到 IMX586 的实际视频捕获节点后，优先把 `third_person.id` 改为对应的 `/dev/v4l/by-id/...` 稳定路径，并对该路径运行格式查询。
 
 当前配置使用 `pixel_format = "yuyv"`、640×480@30，符合已提供的相机能力。该相机 YUYV 1280×720 只有 8 fps、1920×1080 只有 3 fps；不能直接将 YUYV 分辨率改成高清还要求 30 fps。MJPG 是另一种输入格式，切换前需确认当前驱动支持并重新测试。
 
@@ -148,7 +148,7 @@ v4l2-ctl -d /dev/video14 --list-formats-ext
 ```toml
 [storage]
 backend = "local"
-output_path = "./output/xrobot-piper-dual-v21"
+output_path = "./output/book_v1_ab_continue"
 ```
 
 默认暂存：
@@ -160,7 +160,7 @@ staging_dir = "/dev/shm/rollio-xrobot-piper-dual"
 
 相对输出路径按仓库根目录启动来使用。`/dev/shm` 是内存盘，重启会丢失。若希望跨重启保留暂存，可把 `staging_dir` 改为本机磁盘上的绝对路径，并预留足够空间。
 
-旧目录 `output/xrobot-piper-dual` 与新目录带 `-v21` 的含义不同，不要把两种数据手工混放。新机器可自行指定新的数据目录。
+旧 MCAP 目录 `output/xrobot-piper-dual`、早期 v2.1 目录和当前对齐导出的 schema 不同，不要把这些数据手工混放。当前模板启用对齐导出，双臂 observation.state/action 为 float32 14 维，单臂为 7 维；原始 Parquet、源视频和对齐清单另外保留。新机器应指定新的数据目录，不能把新 schema 追加到旧数据集。
 
 ### 3.6 启动前检查
 
@@ -223,7 +223,7 @@ X/Y 按住至少 150 ms，每次松开后再按下一次，不要与另一个键
 
 正常流程：**进入健康跟随 → X 开始 → 操作 → X 停止 → X 确认 → 等待 `[SAVED]` 和路径 → 再回零或退出。**
 
-退出跟随、A+B 回零或组故障可能自动将录制转为 Pending。这时下一次 X 就是确认保存，应以终端状态为准，不要机械地补按三次。Disabled/Park 期间可以确认或丢弃上一条，不能新建录制。
+A 单键退出跟随、组故障或 permit 心跳丢失会将录制转为 Pending；健康的 A+B 回零保留已有录制，直到再次按 X 停止，Home 实际发送的动作也写入 episode。Pending 时下一次 X 确认保存，应以终端状态为准。Disabled/Park 期间不能新建录制；健康 A+B 后已有录制可继续。夹爪失能后的最后发送目标只表示历史意图，不表示仍在夹持物体。
 
 **第三次 X、程序退出、视频编码器打印帧数，都不能单独证明正式数据已保存。** 保存还要等待视频结束、解码统计、校验和存储。超过 10 秒会提示尚未收到回执，不等于已经失败；先查看日志并等待。
 
@@ -234,7 +234,7 @@ X/Y 按住至少 150 ms，每次松开后再按下一次，不要与另一个键
 默认正式数据结构示意：
 
 ```text
-output/xrobot-piper-dual-v21/
+output/book_v1_ab_continue/
 ├── meta/
 │   ├── info.json
 │   ├── episodes.jsonl
@@ -255,7 +255,7 @@ output/xrobot-piper-dual-v21/
 uv venv .venv-audit --python 3.11
 uv pip install --python .venv-audit/bin/python pyarrow
 .venv-audit/bin/python scripts/check_episode_alignment.py \
-  output/xrobot-piper-dual-v21 --episode 0
+  output/book_v1_ab_continue --episode 0
 ```
 
 检查器需要系统 `ffprobe`，前面的 ffmpeg 包已包含它。检查输出的 `passed`、各流年龄、左右反馈时差及视频覆盖；非零退出码表示检查未通过。默认关节流年龄阈值 15 ms、双臂反馈时差阈值 10 ms、其他流年龄和视频覆盖容差 100 ms；这些是验收阈值，不能通过放宽阈值来代替修复。
@@ -331,6 +331,6 @@ du -sh .git third_party target cameras/build-* robots/piper/.venv ui/terminal/no
 
 ## 8. 单臂入口与进一步说明
 
-单臂生成：`python3 scripts/configure_piper_host.py --mode single --profile debug`，使用 `config/local/xrobot-piper.toml` 启动。默认输出 `output/xrobot-piper-v21`；原单臂配置不强制包含相机，需要按实际采集需求添加。
+单臂生成：`python3 scripts/configure_piper_host.py --mode single --profile debug`，使用 `config/local/xrobot-piper.toml` 启动。默认输出 `output/xrobot-piper-v21-aligned_ab_continue`；原单臂配置不强制包含相机，需要按实际采集需求添加。
 
 更多实现和现场细节见仓库 `docs/piper-linux-deployment.md`、`robots/piper/README.md`、`cameras/README.md`。旧说明中的 CAN 左右预设、旧输出目录及历史测试结果可能与当前配置不同，优先核对本机 TOML、当前源码和本次日志。

@@ -1310,6 +1310,7 @@ mod tests {
 
     fn manager_with_slots(staging_slots: u32) -> EpisodeManager {
         let config = AssemblerRuntimeConfigV2 {
+            lerobot: None,
             process_id: "episode-lerobot-test".into(),
             format: EpisodeFormat::LeRobotV2_1,
             fps: 30,
@@ -1349,6 +1350,11 @@ mod tests {
         let text = include_str!("../../config/xrobot-piper-dual.toml");
         let project: rollio_types::config::ProjectConfig = text.parse().unwrap();
         let mut config = project.assembler_runtime_config_v2(text.into());
+        config.lerobot = None;
+        // This rejection/recovery case explicitly opts into a bounded action age.
+        for action in config.actions.iter_mut().filter(|action| action.training) {
+            action.max_age_ms = Some(100);
+        }
         // Small synthetic frames test the same assembler/muxer without hardware.
         for camera in &mut config.cameras {
             camera.width = 64;
@@ -1573,6 +1579,7 @@ mod tests {
             unix_timestamp_us()
         ));
         let mut export = config;
+        export.lerobot = None;
         export.staging_dir = dir.to_string_lossy().into_owned();
         let staged = stage_episode(&export, &episode).unwrap();
         assert!(staged

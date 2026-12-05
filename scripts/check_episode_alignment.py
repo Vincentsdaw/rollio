@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import struct
 import subprocess
 import sys
 from bisect import bisect_right
@@ -22,7 +23,7 @@ def stats_us(values):
     }
 
 
-def compare_stream(times, values, actual, timeline, width, limit_ms):
+def compare_stream(times, values, actual, timeline, width, limit_ms, dtype="float64"):
     if any(a > b for a, b in pairwise(times)):
         raise ValueError("raw timestamps out of order")
     if any(len(v) != width or not all(map(math.isfinite, v)) for v in values + actual):
@@ -34,7 +35,10 @@ def compare_stream(times, values, actual, timeline, width, limit_ms):
         selected.append(times[index] if index >= 0 else None)
         if index >= 0:
             ages.append(t - times[index])
-            mismatches += row != values[index]
+            expected = values[index]
+            if dtype == "float32":
+                expected = [struct.unpack("f", struct.pack("f", x))[0] for x in expected]
+            mismatches += row != expected
     metrics = {
         "samples": len(times),
         "frames_without_prior": len(timeline) - len(ages),
@@ -112,7 +116,19 @@ def check(
     timeline = [math.floor(t * 1e6 + 0.5) for t in table["timestamp"].to_pylist()]
     if timeline != [math.floor(i * (1e6 / info["fps"]) + 0.5) for i in range(rows)]:
         raise ValueError("timestamps differ from configured frame grid")
+    episodes_path = dataset / "meta/episodes.jsonl"
+    episode_records = (
+        [json.loads(line) for line in episodes_path.read_text().splitlines() if line.strip()]
+        if episodes_path.exists()
+        else []
+    )
+    record = next((entry for entry in episode_records if entry["episode_index"] == episode), {})
+    training_offset_us = record.get(
+        "training_start_us", record.get("controller_start_us", 0)
+    ) - record.get("controller_start_us", 0)
+    raw_timeline = [t + training_offset_us for t in timeline]
     report = {
+        "training_offset_us": training_offset_us,
         "episode": episode,
         "frames": rows,
         "fps": info["fps"],
@@ -147,6 +163,52 @@ def check(
             streams.append((channel, kind, feature["shape"][0], table[name].to_pylist(), True))
     joint_times = {}
     passed = True
+    if "observation.state" in features:
+        state_spec = features["observation.state"]
+        expected = [[] for _ in range(rows)]
+        for key, group in groupby(state_spec["names"], lambda n: n.rsplit("/", 1)[0]):
+            width = len(list(group))
+            channel, kind = key.rsplit("/", 1)
+            column = f"observation.state.{channel.replace('/', '__')}.{kind}"
+            for dest, values in zip(expected, table[column].to_pylist(), strict=True):
+                if len(values) != width:
+                    raise ValueError("unified state names disagree with source width")
+                dest.extend(struct.unpack("f", struct.pack("f", x))[0] for x in values)
+        report["unified_state_matches"] = expected == table["observation.state"].to_pylist()
+        passed &= report["unified_state_matches"]
+    if record.get("alignment_version") == 1:
+        audit = json.loads((raw / "alignment.json").read_text())
+        sources = json.loads((raw / "camera_sources.json").read_text())
+        target_times = [record["controller_start_us"] + t for t in raw_timeline]
+        if audit["target_timestamps_us"] != target_times or audit["row_count"] != rows:
+            raise ValueError("alignment manifest disagrees with training timeline")
+        report["source_cameras"] = {}
+        expected_cameras = {
+            key.removeprefix("observation.images.").replace("__", "/")
+            for key, feature in features.items()
+            if key.startswith("observation.images.") and feature["dtype"] == "video"
+        }
+        if set(audit["cameras"]) != expected_cameras or set(sources) != expected_cameras:
+            raise ValueError("source camera manifest does not cover every training camera")
+        for channel, selected in audit["cameras"].items():
+            frames = sources[channel]["frames"]
+            indices = selected["source_indices"]
+            all_times = [frame["timestamp_us"] for frame in frames]
+            if any(a >= b for a, b in pairwise(all_times)):
+                raise ValueError("source camera timestamps are not strictly increasing")
+            expected_indices = [bisect_right(all_times, t) - 1 for t in target_times]
+            if indices != expected_indices or any(i < 0 for i in indices):
+                raise ValueError("camera selection is not the latest causal source frame")
+            source_times = [frames[i]["timestamp_us"] for i in indices]
+            ages = [t - source for t, source in zip(target_times, source_times, strict=True)]
+            valid = (
+                len(indices) == rows
+                and source_times == selected["source_timestamps_us"]
+                and ages == selected["age_us"]
+                and all(0 <= age <= audit["camera_max_age_ms"] * 1000 for age in ages)
+            )
+            report["source_cameras"][channel] = {"age": stats_us(ages), "passed": valid}
+            passed &= valid
     for channel, kind, width, actual, observation in streams:
         if any(c in channel + kind for c in ("/", "\\")) or ".." in channel + kind:
             raise ValueError("invalid metadata stream name")
@@ -156,9 +218,10 @@ def check(
             data["timestamp_us_rel"].to_pylist(),
             data["values"].to_pylist(),
             actual,
-            timeline,
+            raw_timeline,
             width,
             limit,
+            features["action"].get("dtype", "float64") if not observation else "float64",
         )
         report["streams"][f"{channel}/{kind}"] = metrics
         passed &= all(
@@ -187,16 +250,29 @@ def check(
                 raise ValueError("invalid camera feature name")
             template = info.get("video_path", "")
             if "{video_key}" in template and "{episode_index" in template:
-                candidates = [dataset / template.format(
-                    episode_chunk=chunk, chunk_index=chunk, episode_index=episode, video_key=name
-                )]
+                candidates = [
+                    dataset
+                    / template.format(
+                        episode_chunk=chunk,
+                        chunk_index=chunk,
+                        episode_index=episode,
+                        video_key=name,
+                    )
+                ]
                 candidates = [path for path in candidates if path.is_file()]
             else:
                 # Read older Rollio layouts for diagnosis as well.
-                candidates = list((dataset / f"videos/chunk-{chunk:03}" / channel).glob(f"{stem}.*"))
+                candidates = list(
+                    (dataset / f"videos/chunk-{chunk:03}" / channel).glob(f"{stem}.*")
+                )
             if len(candidates) != 1:
                 raise ValueError(f"{channel}: expected one recorded video, found {len(candidates)}")
             metrics = video_metrics(candidates[0], timeline, feature, max_video_gap_ms)
+            if record.get("alignment_version") == 1:
+                metrics["pts_match_training_grid"] = (
+                    metrics["frames"] == rows and metrics["nearest_frame_distance"]["max_ms"] <= 0.1
+                )
+                metrics["passed"] &= metrics["pts_match_training_grid"]
             report["videos"][channel] = metrics
             passed &= metrics["passed"]
     if not streams and not report["videos"]:

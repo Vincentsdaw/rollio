@@ -1,3 +1,5 @@
+mod alignment;
+mod aligned_video;
 pub mod dataset;
 pub mod lerobot;
 pub mod muxer;

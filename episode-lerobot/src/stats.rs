@@ -65,6 +65,12 @@ pub(crate) fn write(
         stats.insert(key.to_owned(), moments.value(None));
     };
     add("action", &rows.action_rows);
+    if config.lerobot.is_some() {
+        add(
+            "observation.state",
+            &crate::lerobot::training_state_rows(config, &rows),
+        );
+    }
     for observation in &config.observations {
         let key = observation_key(&observation.channel_id, observation.state_kind);
         let feature = format!(

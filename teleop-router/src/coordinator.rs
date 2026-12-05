@@ -213,6 +213,7 @@ pub struct CoordinatorState {
     pending_episode: Option<(EpisodeButton, Instant)>,
     a_b_latched: bool,
     parking: bool,
+    recording_continuation: bool,
     episode_buttons_latched: bool,
     disabled_started_at: Option<Instant>,
     mode_change_deadline: Option<Instant>,
@@ -258,6 +259,7 @@ impl CoordinatorState {
             pending_episode: None,
             a_b_latched: false,
             parking: false,
+            recording_continuation: false,
             episode_buttons_latched: false,
             disabled_started_at: None,
             mode_change_deadline: None,
@@ -321,8 +323,12 @@ impl CoordinatorState {
                     && self.ready_inputs_and_routes(now)
                     && self.mode == GroupMode::Stable(DeviceChannelMode::CommandFollowing)
                     && !self.config.parking_members.is_empty();
-                let mut effects =
-                    self.force_disabled_with_reason(now, DisableReason::OperatorAPlusB);
+                let reason = if tracking_valid && self.ready_inputs_and_routes(now) {
+                    DisableReason::OperatorAPlusB
+                } else {
+                    DisableReason::InputOrRouteHealthTimeout
+                };
+                let mut effects = self.force_disabled_with_reason(now, reason);
                 if park {
                     for effect in &mut effects {
                         if let CoordinatorEffect::SetMemberMode { member_id, mode } = effect {
@@ -591,6 +597,11 @@ impl CoordinatorState {
                 self.route_health,
             );
         }
+        let was_recording_continuation = self.recording_continuation;
+        // Position-only PiPER groups opt into Disabled/Following semantics.
+        // Legacy FreeDrive groups retain their automatic episode boundary.
+        self.recording_continuation =
+            self.config.toggle_disabled_following && reason == DisableReason::OperatorAPlusB;
         self.permit = false;
         // A fault or explicit disable invalidates any button edge collected
         // before the transition. Requiring a new press avoids carrying an A
@@ -613,8 +624,9 @@ impl CoordinatorState {
             self.disabled_started_at = None;
         }
         let mut effects = vec![CoordinatorEffect::SetGroupPermit(false)];
-        if was_active {
-            // Idempotent stop cannot turn Pending into Keep or Idle into Recording.
+        if !self.recording_continuation && (was_active || was_recording_continuation) {
+            // Faults also stop a recording that continued through operator Park.
+            // Idempotent Stop cannot turn Pending into Keep or Idle into Recording.
             effects.push(CoordinatorEffect::Episode(EpisodeCommand::Stop));
         }
         for route in &self.config.routes {
@@ -1088,7 +1100,7 @@ pub fn run_coordinator(
                         tracking_valid: u8::from(permit),
                         filter_valid: u8::from(permit),
                         action: TeleopAction::None,
-                        reserved: [0; 4],
+                        reserved: [u8::from(state.recording_continuation), 0, 0, 0],
                     })?;
                     last_permit_publish = now;
                 }
@@ -1127,7 +1139,7 @@ pub fn run_coordinator(
                 tracking_valid: u8::from(permit_state),
                 filter_valid: u8::from(permit_state),
                 action: TeleopAction::None,
-                reserved: [0; 4],
+                reserved: [u8::from(state.recording_continuation), 0, 0, 0],
             })?;
             last_permit_publish = now;
         }
@@ -1368,7 +1380,7 @@ mod tests {
     }
 
     #[test]
-    fn every_following_exit_stops_episode_before_member_mode_change() {
+    fn legacy_following_exit_stops_episode_before_member_mode_change() {
         for reason in [
             DisableReason::ExplicitRequest,
             DisableReason::OperatorAPlusB,
@@ -1387,6 +1399,74 @@ mod tests {
                 .unwrap();
             assert!(stop < mode);
         }
+    }
+
+    #[test]
+    fn operator_park_keeps_recording_until_x_but_fault_still_stops() {
+        let now = Instant::now();
+        let mut state = fixture(now);
+        state.config.toggle_disabled_following = true;
+        state.config.routes.clear();
+        state.config.parking_members.push("nero/arm".into());
+        state.config.button_chord = Duration::from_millis(1);
+        state.mode = GroupMode::Stable(DeviceChannelMode::CommandFollowing);
+        let effects = resolve_effect_priority(state.observe_controller_input(
+            ControllerRole::Mode,
+            valid_input(1, XR_BUTTON_PRIMARY | XR_BUTTON_SECONDARY, 0.0, 0.0),
+            now,
+        ));
+        assert!(!state.permit());
+        assert!(state.recording_continuation);
+        assert!(!effects
+            .iter()
+            .any(|e| matches!(e, CoordinatorEffect::Episode(EpisodeCommand::Stop))));
+        assert!(effects.iter().any(|e| matches!(
+            e,
+            CoordinatorEffect::SetMemberMode {
+                mode: DeviceChannelMode::Park,
+                ..
+            }
+        )));
+        // Home completion does not end the recording or re-enable motion.
+        for member in ["nero/arm", "nero/gripper"] {
+            state.observe_member_mode(member, DeviceChannelMode::Disabled, now);
+        }
+        state.observe_controller_input(
+            ControllerRole::Episode,
+            valid_input(1, XR_BUTTON_PRIMARY, 0.0, 0.0),
+            now,
+        );
+        let effects = state.tick(now + Duration::from_millis(2));
+        assert!(state.recording_continuation);
+        assert!(!state.permit());
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, CoordinatorEffect::Episode(EpisodeCommand::Trigger))));
+        // A later fault in Disabled must still produce Stop (was_active=false).
+        let effects = resolve_effect_priority(
+            state.force_disabled_with_reason(now, DisableReason::InputOrRouteHealthTimeout),
+        );
+        assert!(!state.recording_continuation);
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, CoordinatorEffect::Episode(EpisodeCommand::Stop))));
+    }
+
+    #[test]
+    fn unhealthy_operator_chord_cannot_keep_recording() {
+        let now = Instant::now();
+        let mut state = fixture(now);
+        state.config.toggle_disabled_following = true;
+        state.mode = GroupMode::Stable(DeviceChannelMode::CommandFollowing);
+        let effects = state.observe_controller_input(
+            ControllerRole::Mode,
+            valid_input(1, XR_BUTTON_PRIMARY | XR_BUTTON_SECONDARY, 0.0, 0.0),
+            now,
+        );
+        assert!(!state.recording_continuation);
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, CoordinatorEffect::Episode(EpisodeCommand::Stop))));
     }
 
     #[test]

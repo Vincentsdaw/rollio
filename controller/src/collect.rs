@@ -21,7 +21,7 @@ use rollio_bus::{
     EPISODE_EXTRA_PARAMS_SERVICE, EPISODE_LIFECYCLE_MAX_NODES, EPISODE_LIFECYCLE_MAX_PUBLISHERS,
     EPISODE_LIFECYCLE_MAX_SUBSCRIBERS, EPISODE_STATUS_SERVICE, EPISODE_STORED_SERVICE,
 };
-use rollio_types::config::{ProjectConfig, StorageBackend};
+use rollio_types::config::{EpisodeFormat, ProjectConfig, StorageBackend};
 use rollio_types::messages::{
     BackpressureEvent, ControlEvent, EpisodeCommand, EpisodeDropped, EpisodeExtraParamsRequest,
     EpisodeExtraParamsResponse, EpisodeState, EpisodeStatus, EpisodeStored,
@@ -158,6 +158,18 @@ fn run_with_config(
     }
     controller_ipc.publish_status(lifecycle.status(Instant::now()))?;
     let mut episode_progress = EpisodeProgress::new(&log_dir)?;
+    if config.storage.backend == StorageBackend::Local
+        && matches!(
+            config.episode.format,
+            EpisodeFormat::LeRobotV2_1 | EpisodeFormat::LeRobotV3_0
+        )
+    {
+        let dataset_root = crate::runtime_plan::resolve_invocation_relative_path(
+            &config.storage.output_path.clone().unwrap_or_default(),
+            invocation_cwd,
+        );
+        episode_progress.track_dataset(PathBuf::from(dataset_root))?;
+    }
     episode_progress.report(format!(
         "collection ready; dataset={} (recording starts only after Trigger)",
         crate::runtime_plan::resolve_invocation_relative_path(
@@ -413,7 +425,8 @@ fn run_collect_loop(
         controller_ipc.drain_episode_extra_param_requests(extra_params)?;
 
         let mut commands = controller_ipc.drain_episode_commands()?;
-        let (recording_permitted, cutoff_us) = controller_ipc.recording_permitted()?;
+        let (recording_permitted, cutoff_us) =
+            controller_ipc.recording_permitted(lifecycle.state() == EpisodeState::Recording)?;
         if !recording_permitted && lifecycle.state() == EpisodeState::Recording {
             // End the recording, but never interpret the same queued X as Keep.
             commands.retain(|command| *command != EpisodeCommand::Trigger);
@@ -507,7 +520,7 @@ fn apply_episode_dropped_events(start_blocked: &mut bool, events: &[EpisodeDropp
     let mut changed = false;
     for event in events {
         eprintln!(
-            "rollio: assembler dropped episode {} (reason={}); unblocking new recordings",
+            "rollio: assembler dropped recording_attempt={} (reason={}); unblocking new recordings",
             event.episode_index,
             event.reason.as_str()
         );
@@ -554,12 +567,14 @@ where
             let episode_index = lifecycle.next_episode_index();
             if let Err(error) = prepare_episode_extra_params(episode_index, extra_params) {
                 eprintln!(
-                    "rollio: episode start blocked; assembler did not accept extra params for episode {episode_index}: {error}"
+                    "rollio: episode start blocked; assembler did not accept extra params for recording_attempt={episode_index}: {error}"
                 );
                 continue;
             }
             if !extra_params.params.is_empty() {
-                eprintln!("rollio: episode metadata received; starting episode {episode_index}");
+                eprintln!(
+                    "rollio: episode metadata received; starting recording_attempt={episode_index}"
+                );
             }
         }
         let produced = lifecycle.handle_command(command, now);
@@ -591,11 +606,21 @@ struct RecordingPermit {
     revoked_at: std::cell::Cell<Option<u64>>,
 }
 
-fn valid_recording_permit(gate: Option<rollio_types::messages::TeleopGate>, now_us: u64) -> bool {
+fn recording_gate_allows(gate: rollio_types::messages::TeleopGate, continuing: bool) -> bool {
+    if continuing {
+        gate.permits_recording_continuation()
+    } else {
+        gate.permits_motion()
+    }
+}
+
+fn valid_recording_permit(
+    gate: Option<rollio_types::messages::TeleopGate>,
+    now_us: u64,
+    continuing: bool,
+) -> bool {
     gate.is_some_and(|gate| {
-        gate.engaged != 0
-            && gate.tracking_valid != 0
-            && gate.filter_valid != 0
+        recording_gate_allows(gate, continuing)
             && gate.timestamp_us <= now_us
             && now_us - gate.timestamp_us <= 200_000
     })
@@ -760,20 +785,20 @@ impl ControllerIpc {
         })
     }
 
-    fn recording_permitted(&self) -> Result<(bool, Option<u64>), Box<dyn Error>> {
+    fn recording_permitted(&self, continuing: bool) -> Result<(bool, Option<u64>), Box<dyn Error>> {
         let mut permitted = true;
         let mut cutoff: Option<u64> = None;
         for permit in &self.recording_permits {
             let mut revoked_in_drain = None;
             while let Some(sample) = permit.subscriber.receive()? {
                 let gate = *sample.payload();
-                if !gate.permits_motion() {
+                if !recording_gate_allows(gate, continuing) {
                     let boundary = permit.revoked_at.get().unwrap_or(gate.timestamp_us);
                     permit.revoked_at.set(Some(boundary));
                     if permit
                         .latest
                         .get()
-                        .is_some_and(|previous| previous.permits_motion())
+                        .is_some_and(|previous| recording_gate_allows(previous, continuing))
                     {
                         revoked_in_drain.get_or_insert(boundary);
                     }
@@ -790,12 +815,12 @@ impl ControllerIpc {
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_micros() as u64;
             let gate = permit.latest.get();
-            let valid = valid_recording_permit(gate, now_us);
+            let valid = valid_recording_permit(gate, now_us, continuing);
             permitted &= valid;
             if !valid {
                 let boundary = gate
                     .map_or(now_us, |gate| {
-                        if gate.permits_motion() {
+                        if recording_gate_allows(gate, continuing) {
                             gate.timestamp_us.saturating_add(200_000)
                         } else {
                             permit.revoked_at.get().unwrap_or(gate.timestamp_us)
@@ -951,14 +976,55 @@ mod tests {
             filter_valid: 1,
             ..TeleopGate::default()
         };
-        assert!(valid_recording_permit(Some(gate), 1_050_000));
-        assert!(!valid_recording_permit(None, 1_050_000));
-        assert!(!valid_recording_permit(Some(gate), 1_200_001));
-        assert!(!valid_recording_permit(Some(gate), 999_999));
+        assert!(valid_recording_permit(Some(gate), 1_050_000, false));
+        assert!(!valid_recording_permit(None, 1_050_000, false));
+        assert!(!valid_recording_permit(Some(gate), 1_200_001, false));
+        assert!(!valid_recording_permit(Some(gate), 999_999, false));
         assert!(!valid_recording_permit(
             Some(TeleopGate { engaged: 0, ..gate }),
-            1_050_000
+            1_050_000,
+            false
         ));
+    }
+
+    #[test]
+    fn operator_park_permit_only_continues_an_existing_recording() {
+        use rollio_types::messages::TeleopGate;
+        let gate = TeleopGate {
+            timestamp_us: 1_000_000,
+            reserved: [1, 0, 0, 0],
+            ..TeleopGate::default()
+        };
+        assert!(!gate.permits_motion());
+        assert!(!valid_recording_permit(Some(gate), 1_050_000, false));
+        assert!(valid_recording_permit(Some(gate), 1_050_000, true));
+        assert!(!valid_recording_permit(Some(gate), 1_200_001, true));
+        assert!(!valid_recording_permit(Some(gate), 999_999, true));
+        assert!(!valid_recording_permit(None, 1_050_000, true));
+        assert!(!valid_recording_permit(
+            Some(TeleopGate {
+                reserved: [0; 4],
+                ..gate
+            }),
+            1_050_000,
+            true
+        ));
+        let now = Instant::now();
+        let mut lifecycle = EpisodeLifecycle::default();
+        lifecycle.handle_command(EpisodeCommand::Trigger, now);
+        // Healthy continuation produces no automatic Stop; X remains Trigger.
+        assert!(valid_recording_permit(
+            Some(gate),
+            1_050_000,
+            lifecycle.state() == EpisodeState::Recording
+        ));
+        assert!(matches!(
+            lifecycle
+                .handle_command(EpisodeCommand::Trigger, now)
+                .as_slice(),
+            [ControlEvent::RecordingStop { .. }]
+        ));
+        assert_eq!(lifecycle.state(), EpisodeState::Pending);
     }
 
     #[test]

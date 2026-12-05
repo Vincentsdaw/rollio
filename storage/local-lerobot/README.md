@@ -25,6 +25,30 @@ logic lives here instead of in the generic
 assembler's staging-slot semaphore (`staging_slots` in the `[assembler]`
 section) is the single source of backpressure for the local pipeline.
 
+### Saved episode numbering
+
+The serial storage worker allocates a dataset episode index only when an
+assembled, kept episode reaches storage. The first saved index is 0; later
+indices are one greater than the maximum in `meta/episodes.jsonl` and
+`data/chunk-*/episode_*.parquet`. Discarded or assembly-rejected attempts do not
+consume saved numbers. Allocation reads disk again after restart. Existing
+sparse datasets are continued after their maximum index, not rewritten.
+
+This allocation updates data/video/raw paths (including chunk directories),
+Parquet `episode_index`, episode metadata and statistics together. Global
+`index`/`global_index` remain continuous across saved rows. Robot samples, video
+bytes and timestamps are preserved. Existing destination files are rejected
+before staging is changed, rather than overwritten.
+
+IPC recording-attempt IDs remain unique within the collection session so late
+camera packets/EOS cannot be mistaken for a new recording after discard.
+`EpisodeStored.episode_index` still acknowledges that original attempt, and
+`meta/episodes.jsonl.controller_episode_index` records it for log correlation.
+Storage logs show `recording_attempt=... dataset_episode=...`; on-disk filenames
+and training rows use the latter. This change targets local LeRobot storage;
+the MCAP mover and other backends are unchanged. It does not repair preexisting
+holes or change video timing/observation feature definitions.
+
 ### Subcommands
 
 Only **`run`** with **`StorageRuntimeConfig`** via **`--config`** or
