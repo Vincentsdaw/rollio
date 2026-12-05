@@ -13,29 +13,36 @@ let submittedTask = null;
 let savedTask = null;
 let recordingSession = null;
 let recordingUpdate = null;
-const actionNames = { scan: '检测设备', save: '保存对应关系', save_collection_task: '保存采集任务', activate_can: '启用 CAN 接口', inspect: '查询机械臂报告', connect_vr: '连接 VR 服务', preflight: '检查接入条件', start_collect: '启动采集', stop_collect: '停止采集', stop_vr: '停止 VR 服务', viewer: '打开相机识别窗口', start_preview: '开启相机预览', stop_preview: '停止独立预览' };
+const actionNames = { scan: '检测设备', save: '保存对应关系', save_collection_task: '保存采集任务', discard_recent_episode: '撤销最近保存', activate_can: '启用 CAN 接口', inspect: '查询机械臂报告', connect_vr: '连接 VR 服务', preflight: '检查接入条件', start_collect: '启动采集', stop_collect: '停止采集', stop_vr: '停止 VR 服务', viewer: '打开相机识别窗口', start_preview: '开启相机预览', stop_preview: '停止独立预览' };
 
 function text(id, value) { $(id).textContent = value; }
 function bindings() { return Object.fromEntries(roles.map(role => [role, $(role).value])); }
 function dirty() { return savedBindings && roles.some(role => $(role).value !== savedBindings[role]); }
 function taskDraft() {
   const selection = $('task-select').value;
-  return { selection, name: $('task-name').value.trim(), output_path: $('task-output').value.trim() };
+  return { selection, name: $('task-name').value.trim(), output_path: $('task-output').value.trim(),
+    prompt: $('task-prompt').value.trim() };
 }
 function taskDirty() {
   const draft = taskDraft();
   return !!savedTask && (draft.name !== savedTask.name || draft.output_path !== savedTask.output_path
-    || draft.selection !== savedTask.name);
+    || draft.prompt !== savedTask.prompt || draft.selection !== savedTask.name);
 }
 function selectTask(name) {
   const output = Object.entries(state.collection.tasks).find(([task]) => task === name)?.[1];
   $('task-select').value = name;
   $('task-name').value = name;
   $('task-output').value = output || '';
+  $('task-prompt').value = Object.entries(state.collection.prompts || {}).find(([task]) => task === name)?.[1] || '';
 }
 function loadTaskEditor(next) {
-  savedTask = next.collection?.editable ? { name: next.collection.active, output_path: next.output } : null;
+  savedTask = next.collection?.editable
+    ? { name: next.collection.active, output_path: next.output, prompt: next.collection.prompts?.[next.collection.active] || '' }
+    : null;
   $('task-editor').hidden = !savedTask;
+  const hasPrompts = !!next.collection?.prompts;
+  $('task-prompt').hidden = !hasPrompts;
+  $('task-prompt-label').hidden = !hasPrompts;
   if (!savedTask) return;
   $('task-select').replaceChildren(...[
     ...Object.keys(next.collection.tasks).map(name => new Option(name, name)),
@@ -136,21 +143,25 @@ function refreshControls() {
   const changingTask = taskDirty();
   const draftTask = taskDraft();
   const taskLocked = connectionLost || busy || !!running || !!configChanged;
+  const lastSave = state?.processes?.collect?.last_save;
+  const recordingState = $('recording-banner').dataset.state;
   document.querySelectorAll('button[data-action]').forEach(button => {
     const action = button.dataset.action;
     button.disabled = connectionLost || busy || (configChanged && !['scan', 'stop_collect', 'stop_vr', 'stop_preview'].includes(action)) || (button.hasAttribute('data-clean') && !!dirty()) || (!!button.dataset.confirm && !$(button.dataset.confirm).checked)
-      || (!!running && !['scan', 'stop_collect'].includes(action))
+      || (!!running && !['scan', 'stop_collect', 'discard_recent_episode'].includes(action))
       || (previewing && ['save', 'viewer', 'start_preview'].includes(action))
       || (action === 'stop_preview' && !previewing)
       || (action === 'start_preview' && !state?.inventory?.scanned_at)
       || (action === 'stop_vr' && !state?.processes?.vr?.running)
       || (action === 'connect_vr' && !state?.inventory?.adb?.some(row => row.id === $('vr-device').value && row.state === 'device'))
       || (action === 'save_collection_task' && (!savedTask || !changingTask || !draftTask.name || !draftTask.output_path || !!dirty()))
+      || (action === 'discard_recent_episode' && (!lastSave || ['recording', 'pending'].includes(recordingState)))
       || (action === 'start_collect' && changingTask)
       || (action === 'save' && (!dirty() || !state?.inventory?.scanned_at || roles.some(role => !$(role).value)));
   });
   document.querySelectorAll('select').forEach(select => { select.disabled = connectionLost || busy || running || (previewing && select.hasAttribute('data-binding')); });
-  for (const id of ['task-select', 'task-name', 'task-output', 'task-cancel']) $(id).disabled = taskLocked;
+  for (const id of ['task-select', 'task-name', 'task-output', 'task-prompt', 'task-cancel']) $(id).disabled = taskLocked;
+  $('undo-last-save').hidden = !lastSave;
   $('task-cancel').hidden = !changingTask;
   text('task-hint', running ? '停止采集服务后可切换任务。'
     : changingTask ? '保存并使用后，下次采集会写入所选目录。' : '');
@@ -180,7 +191,10 @@ function renderRecording() {
   text('recording-time', summary.elapsed ? `本段 ${summary.elapsed}` : '');
   text('recording-hint', summary.hint);
   text('recording-keys', `手柄：${key} 开始录制 → ${key} 结束录制 → ${key} 确认保存；${abort} 丢弃。${guide ? `每次保持至少 ${guide.hold_ms} ms 后松开。` : ''}`);
-  text('recording-receipt', summary.receipt);
+  const discarded = state?.last_discard;
+  text('recording-receipt', discarded && !process?.last_save
+    ? `已撤销第 ${discarded.episode} 集 · 数据集剩余 ${discarded.remaining} 集`
+    : summary.receipt);
   const groups = fresh && Array.isArray(recordingUpdate.teleop) ? recordingUpdate.teleop : [];
   const panel = $('teleop-status');
   panel.replaceChildren();
@@ -214,7 +228,8 @@ function render(next) {
   const saveFinished = submittedSave && next.job?.action === 'save' && next.job?.status === 'done'
     && roles.every(role => next.bindings[role] === submittedSave[role]);
   const taskSaveFinished = submittedTask && next.job?.action === 'save_collection_task' && next.job?.status === 'done'
-    && next.collection?.active === submittedTask.name && next.output === submittedTask.output_path;
+    && next.collection?.active === submittedTask.name && next.output === submittedTask.output_path
+    && (next.collection.prompts?.[submittedTask.name] || '') === (submittedTask.prompt || '');
   const externalUpdate = !initial && loadedRevision !== next.revision;
   const adoptConfig = initial || saveFinished || taskSaveFinished
     || (externalUpdate && !hadDraft && !hadTaskDraft && !submittedSave && !submittedTask);
@@ -323,6 +338,9 @@ function render(next) {
   text('config-path', next.config);
   text('active-task', next.collection?.active || '未命名');
   text('output', next.output);
+  const prompt = next.collection?.prompts?.[next.collection.active];
+  $('active-prompt').hidden = !prompt;
+  text('active-prompt', prompt ? `批次提示词：${prompt}` : '');
   $('collect-link').href = next.collect_url;
   $('collect-link').hidden = !running;
   document.querySelector('[data-action="stop_collect"]').hidden = !running;
@@ -399,6 +417,9 @@ async function poll() {
 async function perform(action) {
   const button = document.querySelector(`button[data-action="${action}"]`);
   if (pending || !button || button.disabled) return;
+  const lastSave = state?.processes?.collect?.last_save;
+  if (action === 'discard_recent_episode' && (!lastSave ||
+    !window.confirm(`将撤销 ${lastSave.output} 中刚保存的一集。该集会移出训练数据集并保留恢复副本。继续吗？`))) return;
   pending = true;
   ++pollSequence; // Ignore state requests begun before this action.
   setError('action-error', null);
@@ -411,8 +432,10 @@ async function perform(action) {
     }
     if (action === 'save_collection_task') {
       submittedTask = taskDraft();
+      if (!state.collection?.prompts) delete submittedTask.prompt;
       Object.assign(payload, submittedTask);
     }
+    if (action === 'discard_recent_episode') payload.receipt_id = lastSave.id;
     if (['activate_can', 'inspect'].includes(action)) payload.confirmed = $('arms-confirm').checked;
     if (action === 'start_collect') payload.confirmed = $('launch-confirm').checked;
     if (action === 'connect_vr') payload.serial = $('vr-device').value;
@@ -442,7 +465,7 @@ $('task-cancel').addEventListener('click', () => {
   selectTask(savedTask.name);
   refreshControls();
 });
-for (const id of ['task-name', 'task-output']) $(id).addEventListener('input', refreshControls);
+for (const id of ['task-name', 'task-output', 'task-prompt']) $(id).addEventListener('input', refreshControls);
 document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => perform(button.dataset.action)));
 document.querySelectorAll('select,input').forEach(element => element.addEventListener('change', () => {
   if (element.dataset.binding) {
@@ -465,6 +488,7 @@ window.addEventListener('message', event => {
       && ['title', 'hint', 'receipt', 'elapsed'].every(key => typeof message[key] === 'string')) {
     recordingUpdate = {...message, receivedAt: Date.now()};
     renderRecording();
+    refreshControls();
   }
   if (event.data?.type === 'rollio-preview-height'  && Number.isFinite(event.data.height)) {
     frame.style.height = `${Math.max(250, Math.min(2400, event.data.height + 8))}px`;

@@ -10,6 +10,7 @@ pub struct EpisodeLifecycle {
     recording_started_at: Option<Instant>,
     pending_elapsed_ms: u64,
     stored_episode_indices: BTreeSet<u32>,
+    removed_episode_indices: BTreeSet<u32>,
 }
 
 impl Default for EpisodeLifecycle {
@@ -21,6 +22,7 @@ impl Default for EpisodeLifecycle {
             recording_started_at: None,
             pending_elapsed_ms: 0,
             stored_episode_indices: BTreeSet::new(),
+            removed_episode_indices: BTreeSet::new(),
         }
     }
 }
@@ -63,6 +65,14 @@ impl EpisodeLifecycle {
         }
         self.episode_count = self.episode_count.saturating_add(1);
         true
+    }
+
+    pub(crate) fn record_episode_removed(&mut self, episode_index: u32) {
+        if self.stored_episode_indices.contains(&episode_index)
+            && self.removed_episode_indices.insert(episode_index)
+        {
+            self.episode_count = self.episode_count.saturating_sub(1);
+        }
     }
 
     /// Apply a UI command to the FSM and return every event the
@@ -326,6 +336,11 @@ mod tests {
         assert_eq!(lifecycle.state(), EpisodeState::Idle);
         assert!(lifecycle.record_episode_stored(0));
         assert_eq!(lifecycle.episode_count, 1);
+        assert!(!lifecycle.record_episode_stored(0));
+        lifecycle.record_episode_removed(0);
+        lifecycle.record_episode_removed(0);
+        assert_eq!(lifecycle.episode_count, 0);
+        assert_eq!(lifecycle.next_episode_index, 2);
         assert!(!lifecycle.record_episode_stored(0));
     }
 

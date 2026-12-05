@@ -29,6 +29,9 @@ pub struct CollectArgs {
     /// Check dataset compatibility and print resume counters, then exit before starting services.
     #[arg(long)]
     pub check_resume: bool,
+    /// Default language instruction for episodes recorded in this session.
+    #[arg(long, allow_hyphen_values = true)]
+    pub episode_prompt: Option<String>,
     #[arg(
         short = 'c',
         long = "config",

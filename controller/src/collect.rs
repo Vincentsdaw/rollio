@@ -84,6 +84,7 @@ pub fn run(args: CollectArgs) -> Result<(), Box<dyn Error>> {
         state_dir,
         current_exe_dir,
         invocation_cwd,
+        args.episode_prompt,
     )
 }
 
@@ -94,6 +95,7 @@ fn run_with_config(
     state_dir: std::path::PathBuf,
     current_exe_dir: std::path::PathBuf,
     invocation_cwd: std::path::PathBuf,
+    episode_prompt: Option<String>,
 ) -> Result<(), Box<dyn Error>> {
     let workspace_root = workspace_root.as_path();
     let share_root = share_root.as_path();
@@ -102,6 +104,10 @@ fn run_with_config(
     let invocation_cwd = invocation_cwd.as_path();
     // Reject incompatible output before opening IPC or starting hardware processes.
     let resume_hint = crate::dataset_resume::probe_resume(&config, invocation_cwd)?;
+    let mut extra_params = EpisodeExtraParamsState::load(&config, child_working_dir)?;
+    if let Some(prompt) = episode_prompt {
+        extra_params.set_session_prompt(prompt)?;
+    }
     let poll_interval = Duration::from_millis(config.controller.child_poll_interval_ms);
     let shutdown_timeout =
         Duration::from_millis(config.controller.shutdown_timeout_ms).max(Duration::from_secs(30));
@@ -117,7 +123,6 @@ fn run_with_config(
     purge_stale_iceoryx2_state();
 
     let controller_ipc = ControllerIpc::new(&config)?;
-    let mut extra_params = EpisodeExtraParamsState::load(&config, child_working_dir)?;
     let specs = crate::runtime_plan::build_collect_specs(
         &config,
         workspace_root,
@@ -178,6 +183,14 @@ fn run_with_config(
         )
     ));
 
+    let undo_notices = std::env::var("ROLLIO_DATASET_WRITER_SESSION")
+        .ok()
+        .filter(|session| session.len() == 32 && session.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .and_then(|session| {
+            let root = crate::dataset_resume::resolve_storage_root(&config, invocation_cwd)?;
+            let notices = root.join(".rollio-discarded").join(format!("session-{session}.json"));
+            Some((notices, root.join(".rollio-undo-pending")))
+        });
     let trigger = run_collect_loop(
         &mut children,
         shutdown_requested.as_ref(),
@@ -187,6 +200,7 @@ fn run_with_config(
         &mut extra_params,
         &cora_bridge,
         &mut episode_progress,
+        undo_notices.as_ref(),
     )?;
     episode_progress.report_unfinished();
 
@@ -394,9 +408,11 @@ fn run_collect_loop(
     extra_params: &mut EpisodeExtraParamsState,
     cora_bridge: &crate::cora_bridge::CoraBridgeHandle,
     episode_progress: &mut EpisodeProgress,
+    undo_notices: Option<&(PathBuf, PathBuf)>,
 ) -> Result<ShutdownTrigger, Box<dyn Error>> {
     let mut start_blocked = false;
     let mut empty_metadata_warning_emitted = false;
+    let mut next_undo_check = Instant::now();
     loop {
         if shutdown_requested.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(ShutdownTrigger::Signal);
@@ -415,6 +431,20 @@ fn run_collect_loop(
         }
         let mut status_changed =
             apply_episode_stored_events(lifecycle, &mut start_blocked, &stored_events);
+        if let Some((notices, pending)) = undo_notices {
+            if Instant::now() >= next_undo_check {
+                next_undo_check = Instant::now() + Duration::from_millis(250);
+                if let Ok(contents) = std::fs::read(notices) {
+                    if !pending.exists() {
+                        if let Ok(indices) = serde_json::from_slice::<Vec<u32>>(&contents) {
+                            for recording_index in indices {
+                                lifecycle.record_episode_removed(recording_index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         let dropped_events = controller_ipc.drain_episode_dropped()?;
         for event in &dropped_events {

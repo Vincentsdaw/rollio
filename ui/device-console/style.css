@@ -1265,6 +1265,10 @@ input[type="checkbox"] {
   justify-content: flex-end;
 }
 
+#active-prompt {
+  overflow-wrap: anywhere;
+}
+
 #task-hint {
   margin: 0;
 }

@@ -194,22 +194,33 @@ class ConsoleTests(unittest.TestCase):
         self.console.launch = Mock()
         with patch('configure_piper_host.missing_runtime', return_value=[]):
             self.console.start_collect({'confirmed': True})
-        self.console.launch.assert_called_once_with('collect', [ROOT / 'target/debug/rollio', 'collect', '--config', self.path])
+        self.console.launch.assert_called_once()
+        self.assertEqual(self.console.launch.call_args.args,
+                         ('collect', [ROOT / 'target/debug/rollio', 'collect', '--config', self.path]))
+        self.assertEqual(self.console.launch.call_args.kwargs['env']['ROLLIO_DATASET_WRITER_SESSION'],
+                         self.console.collection_writer_session)
 
     def test_collection_tasks_alternate_destinations_without_requerying_arms(self):
         self.prepare_ready()
         original = self.console.snapshot()
         new_output = str(self.path.parent / '桌面整理 #1')
         self.console.save_collection_task({'revision': original['revision'], 'selection': '',
-                                           'name': '桌面整理', 'output_path': new_output})
+                                           'name': '桌面整理', 'output_path': new_output,
+                                           'prompt': '把书本和杯子分别放回原位。'})
         selected = self.console.snapshot()
         self.assertEqual(selected['output'], new_output)
         self.assertEqual(selected['collection']['active'], '桌面整理')
+        self.assertEqual(selected['collection']['prompts']['桌面整理'], '把书本和杯子分别放回原位。')
         self.assertEqual(selected['bindings'], original['bindings'])
         self.assertTrue(all(selected['verified'].values()))
         self.assertFalse(Path(new_output).exists())
         reloaded = Console(self.path)
         self.assertEqual(reloaded.snapshot()['collection'], selected['collection'])
+        self.console.launch = Mock()
+        with patch('configure_piper_host.missing_runtime', return_value=[]):
+            self.console.start_collect({'confirmed': True})
+        self.assertEqual(self.console.launch.call_args.args[1][-2:],
+                         ['--episode-prompt', '把书本和杯子分别放回原位。'])
         self.console.save_collection_task({'revision': selected['revision'], 'selection': '当前采集',
                                            'name': '原任务', 'output_path': original['output']})
         self.assertEqual(self.console.snapshot()['collection']['active'], '原任务')
@@ -283,7 +294,7 @@ class ConsoleTests(unittest.TestCase):
         events = []
         self.console.stop = Mock(side_effect=lambda key: events.append(('stop', key)))
         self.console.preflight = Mock(side_effect=lambda: events.append(('check', None)))
-        self.console.launch = Mock(side_effect=lambda *args: events.append(('launch', args[0])))
+        self.console.launch = Mock(side_effect=lambda *args, **kwargs: events.append(('launch', args[0])))
         self.console.start_collect({'confirmed': True})
         self.assertEqual(events, [('stop', 'preview'), ('check', None), ('launch', 'collect')])
 

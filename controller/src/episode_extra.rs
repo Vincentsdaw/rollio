@@ -31,6 +31,19 @@ pub struct EpisodeExtraParamsState {
 }
 
 impl EpisodeExtraParamsState {
+    pub(crate) fn set_session_prompt(&mut self, prompt: String) -> Result<(), String> {
+        let mut params = self.params.clone();
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            params.remove("prompt");
+        } else {
+            params.insert("prompt".into(), serde_json::Value::String(prompt.into()));
+        }
+        validate_episode_extra_params(&params)?;
+        self.params = params;
+        Ok(())
+    }
+
     pub fn load(config: &ProjectConfig, state_dir: &Path) -> Result<Self, Box<dyn Error>> {
         let path = sidecar_path(config, state_dir)?;
         let persisted = if path.exists() {
