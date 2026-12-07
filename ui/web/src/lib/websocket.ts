@@ -422,6 +422,7 @@ export function useControlSocket(
   const [setupState, setSetupState] = useState<SetupStateMessage | null>(null);
 
   const episodeStatusRef = useRef<EpisodeStatusMessage | null>(null);
+  const previousEpisodeCountRef = useRef<number | null>(null);
   const latestEpisodeLifecycleRef =
     useRef<EpisodeLifecycleMessage | null>(null);
   const episodeExtraParamsRef = useRef<EpisodeExtraParamsStateMessage | null>(null);
@@ -452,6 +453,7 @@ export function useControlSocket(
         teleopStatusRef.current.clear();
         setTeleopStatus([]);
         episodeStatusRef.current = null;
+        previousEpisodeCountRef.current = null;
         latestEpisodeLifecycleRef.current = null;
         setEpisodeStatus(null);
         setLatestEpisodeLifecycle(null);
@@ -471,6 +473,23 @@ export function useControlSocket(
         teleopStatusRef.current.set(msg.group_id, msg);
         dirtyRef.current = true;
       } else if (msg?.type === "episode_status") {
+        const previousCount = previousEpisodeCountRef.current;
+        const latestLifecycle = latestEpisodeLifecycleRef.current;
+        const undoneFromCount =
+          previousCount !== null && msg.episode_count < previousCount;
+        const undoneFromStored =
+          latestLifecycle?.type === "episode_stored" &&
+          latestLifecycle.dataset_episode_index !== undefined &&
+          msg.episode_count <= latestLifecycle.dataset_episode_index;
+        if (undoneFromCount || undoneFromStored) {
+          latestEpisodeLifecycleRef.current = {
+            type: "episode_undone",
+            dataset_episode_index: msg.episode_count,
+          };
+          setGauge("ws.episode_lifecycle", "undone");
+          setGauge("ws.episode_lifecycle_index", msg.episode_count);
+        }
+        previousEpisodeCountRef.current = msg.episode_count;
         episodeStatusRef.current = msg;
         dirtyRef.current = true;
         setGauge("ws.episode_status", msg.state);
@@ -485,7 +504,10 @@ export function useControlSocket(
         latestEpisodeLifecycleRef.current = msg;
         dirtyRef.current = true;
         setGauge("ws.episode_lifecycle", "stored");
-        setGauge("ws.episode_lifecycle_index", msg.episode_index);
+        setGauge(
+          "ws.episode_lifecycle_index",
+          msg.dataset_episode_index ?? msg.episode_index,
+        );
         setGauge("ws.episode_output_path", msg.output_path);
       } else if (msg?.type === "episode_kept" || msg?.type === "episode_discarded") {
         latestEpisodeLifecycleRef.current = msg;

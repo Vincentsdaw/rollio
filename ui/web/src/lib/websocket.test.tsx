@@ -205,6 +205,62 @@ describe("useControlSocket", () => {
     });
   });
 
+  it("invalidates stale stored receipt when episode_count drops after an undo", async () => {
+    vi.useFakeTimers();
+    const { sockets, factory } = createFakeWebSocketFactory();
+    const { result } = renderHook(() =>
+      useControlSocket("ws://127.0.0.1:9091", { websocketFactory: factory }),
+    );
+
+    act(() => {
+      sockets[0].open();
+      sockets[0].emitMessage(
+        JSON.stringify({
+          type: "episode_status",
+          state: "idle",
+          episode_count: 6,
+          elapsed_ms: 0,
+        }),
+      );
+      sockets[0].emitMessage(
+        JSON.stringify({
+          type: "episode_stored",
+          episode_index: 9,
+          dataset_episode_index: 5,
+          output_path: "/data/output",
+        }),
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16);
+    });
+    expect(result.current.latestEpisodeLifecycle).toEqual({
+      type: "episode_stored",
+      episode_index: 9,
+      dataset_episode_index: 5,
+      output_path: "/data/output",
+    });
+
+    act(() => {
+      sockets[0].emitMessage(
+        JSON.stringify({
+          type: "episode_status",
+          state: "idle",
+          episode_count: 5,
+          elapsed_ms: 0,
+        }),
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16);
+    });
+
+    expect(result.current.latestEpisodeLifecycle).toEqual({
+      type: "episode_undone",
+      dataset_episode_index: 5,
+    });
+  });
+
   it("tracks dataloop config state messages", async () => {
     vi.useFakeTimers();
     const { sockets, factory } = createFakeWebSocketFactory();

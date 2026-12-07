@@ -31,7 +31,13 @@ describe('prominent recording status', () => {
       keyBindings: { triggerKey: "x", abortKey: "y" },
     };
     const view = render(<CollectHud {...props} lifecycle={{ type: "episode_discarded", episode_index: 7 }} />);
-    expect(screen.getByText("已丢弃本条录制")).toBeTruthy();
+    expect(screen.getByText(/已丢弃本条录制 · 下一条仍为 episode_000005/)).toBeTruthy();
+    expect(screen.getByText("下一条 episode_000005")).toBeTruthy();
+    expect(screen.queryByText(/episode_00000[78]/)).toBeNull();
+    view.rerender(<CollectHud {...props} episode={{ type: "episode_status", state: "recording", elapsed_ms: 800, episode_count: 5 }} lifecycle={{ type: "episode_discarded", episode_index: 7 }} />);
+    expect(screen.getByText("当前 episode_000005")).toBeTruthy();
+    view.rerender(<CollectHud {...props} lifecycle={{ type: "episode_undone", dataset_episode_index: 4 }} />);
+    expect(screen.getByText("已撤销 episode_000004 · 下一条仍为 episode_000004")).toBeTruthy();
     view.rerender(<CollectHud {...props} lifecycle={{ type: "episode_stored", episode_index: 8, dataset_episode_index: 4, output_path: "/data" }} />);
     expect(screen.getByText("已保存 episode_000004")).toBeTruthy();
     expect(screen.queryByText(/episode_00000[78]/)).toBeNull();

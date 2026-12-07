@@ -216,7 +216,16 @@ export interface EpisodeOutcomeMessage {
   episode_index: number;
 }
 
-export type EpisodeLifecycleMessage = EpisodeReadyMessage | EpisodeStoredMessage | EpisodeOutcomeMessage;
+export interface EpisodeUndoneMessage {
+  type: "episode_undone";
+  dataset_episode_index: number;
+}
+
+export type EpisodeLifecycleMessage =
+  | EpisodeReadyMessage
+  | EpisodeStoredMessage
+  | EpisodeOutcomeMessage
+  | EpisodeUndoneMessage;
 
 export type JsonScalar = string | number | boolean | null;
 export type EpisodeExtraParams = Record<string, JsonScalar>;

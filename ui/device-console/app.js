@@ -326,7 +326,9 @@ function render(next) {
     const scanWarn = job.action === 'scan' && job.status === 'done' && (summary.missing.length > 0 || summary.scanErrors.length > 0);
     $('job-banner').className = `alert ${job.status === 'failed' ? 'error' : scanWarn ? 'warn' : ''}`.trim();
     text('job-banner', job.status === 'running'
-      ? `正在${actionNames[job.action]}……请稍候。`
+      ? (job.action === 'stop_collect'
+        ? '正在停止采集并等待设备安全退出……'
+        : `正在${actionNames[job.action]}……请稍候。`)
       : job.status === 'failed'
         ? job.error
         : scanWarn
@@ -475,7 +477,11 @@ document.querySelectorAll('select,input').forEach(element => element.addEventLis
   if (taskDirty()) $('launch-confirm').checked = false;
   refreshControls();
 }));
-async function loop() { await poll(); window.setTimeout(loop, 1600); }
+async function loop() {
+  await poll();
+  const fast = pending || state?.job?.status === 'running';
+  window.setTimeout(loop, fast ? 350 : 1600);
+}
 refreshControls();
 loop();
 

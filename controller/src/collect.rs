@@ -230,7 +230,7 @@ fn run_with_config(
         controller_ipc.publish_control_event(ControlEvent::FaultShutdown)?;
     }
     controller_ipc.send_shutdown()?;
-    terminate_children(&mut children, shutdown_timeout, poll_interval)?;
+    terminate_collect_children(&mut children, shutdown_timeout, poll_interval)?;
 
     for child in &children {
         if let Some(log_path) = &child.log_path {
@@ -397,7 +397,7 @@ fn spawn_collect_children(
             Err(error) => {
                 let _ = controller_ipc.publish_control_event(ControlEvent::FaultShutdown);
                 let _ = controller_ipc.send_shutdown();
-                let _ = terminate_children(&mut children, shutdown_timeout, poll_interval);
+                let _ = terminate_collect_children(&mut children, shutdown_timeout, poll_interval);
                 return Err(format!(
                     "failed to spawn {} (program={:?}, cwd={}): {error}",
                     spec.id,
@@ -520,6 +520,28 @@ fn run_collect_loop(
 
         thread::sleep(poll_interval);
     }
+}
+
+fn is_signal_only_collect_child(id: &str) -> bool {
+    matches!(id, "control-server" | "ui")
+}
+
+/// Signal-only UI bridge children (`control-server`, `ui`) ignore
+/// `ControlEvent::Shutdown`, so waiting the full controller `shutdown_timeout`
+/// before escalating to SIGTERM stalls every stop for ~30s. Reap IPC children
+/// under `shutdown_timeout` first, then send SIGTERM immediately to the
+/// signal-only children.
+fn terminate_collect_children(
+    children: &mut [ManagedChild],
+    shutdown_timeout: Duration,
+    poll_interval: Duration,
+) -> std::io::Result<()> {
+    children.sort_by_key(|child| is_signal_only_collect_child(&child.id));
+    let split_idx = children.partition_point(|child| !is_signal_only_collect_child(&child.id));
+    let (ipc_children, signal_only_children) = children.split_at_mut(split_idx);
+    let ipc_result = terminate_children(ipc_children, shutdown_timeout, poll_interval);
+    let signal_result = terminate_children(signal_only_children, Duration::ZERO, poll_interval);
+    ipc_result.and(signal_result)
 }
 
 fn result_for_shutdown_trigger(trigger: &ShutdownTrigger) -> Result<(), Box<dyn Error>> {
@@ -1518,5 +1540,53 @@ mod tests {
             "<!doctype html>\n<title>Rollio UI</title>\n",
         )
         .expect("fake ui bundle should be written");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_collect_children_does_not_wait_full_timeout_for_signal_only_children() {
+        let workspace = temp_workspace_root();
+        let log_dir = workspace.join("logs");
+        let spawn_shell = |id: &str, script: &str| {
+            let spec = ChildSpec {
+                id: id.into(),
+                command: crate::process::ResolvedCommand {
+                    program: "sh".into(),
+                    args: vec!["-c".into(), script.into()],
+                },
+                working_directory: workspace.clone(),
+                inherit_stdio: false,
+                env: Vec::new(),
+            };
+            spawn_child(&spec, &log_dir).expect("test child should spawn")
+        };
+
+        let mut children = vec![
+            spawn_shell("control-server", "sleep 30"),
+            spawn_shell("visualizer", "exit 0"),
+            spawn_shell("ui", "sleep 30"),
+        ];
+
+        let started = Instant::now();
+        terminate_collect_children(
+            &mut children,
+            Duration::from_secs(30),
+            Duration::from_millis(20),
+        )
+        .expect("terminate_collect_children should succeed");
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "signal-only children stalled shutdown for {:?}",
+            started.elapsed()
+        );
+        for child in &mut children {
+            assert!(
+                child.child.try_wait().expect("try_wait").is_some(),
+                "child {} should have exited",
+                child.id
+            );
+        }
+        let _ = fs::remove_dir_all(&workspace);
     }
 }

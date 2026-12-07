@@ -52,7 +52,10 @@ function nextStep(state: HudState, connected: boolean, readiness: TeleopReadines
   }
 }
 
-function receiptOf(lifecycle: EpisodeLifecycleMessage | null): { tone: string; text: string; title?: string } {
+function receiptOf(
+  lifecycle: EpisodeLifecycleMessage | null,
+  nextIndex: number | null,
+): { tone: string; text: string; title?: string } {
   if (!lifecycle) return { tone: "muted", text: "本次连接暂无保存记录" };
   switch (lifecycle.type) {
     case "episode_stored": {
@@ -60,8 +63,27 @@ function receiptOf(lifecycle: EpisodeLifecycleMessage | null): { tone: string; t
       const text = index === undefined ? "已保存" : `已保存 ${episodeName(index)}`;
       return { tone: "ok", text, title: lifecycle.output_path };
     }
-    case "episode_discarded": return { tone: "muted", text: "已丢弃本条录制" };
-    default: return { tone: "saving", text: "正在写入…", title: "已提交保存，看到“已保存”才算完成" };
+    case "episode_discarded":
+      return {
+        tone: "muted",
+        text:
+          nextIndex === null
+            ? "已丢弃本条录制"
+            : `已丢弃本条录制 · 下一条仍为 ${episodeName(nextIndex)}`,
+      };
+    case "episode_undone": {
+      const target = episodeName(lifecycle.dataset_episode_index);
+      return {
+        tone: "muted",
+        text: `已撤销 ${target} · 下一条仍为 ${target}`,
+      };
+    }
+    default:
+      return {
+        tone: "saving",
+        text: nextIndex === null ? "正在写入…" : `正在写入 ${episodeName(nextIndex)}…`,
+        title: "已提交保存，看到“已保存”才算完成",
+      };
   }
 }
 
@@ -84,7 +106,7 @@ export function CollectHud({ connected, episode, lifecycle, teleopStatus, keyBin
   const event = connected ? lifecycle : null;
   const saving = state === "idle" && (event?.type === "episode_kept" || event?.type === "episode_ready");
   const step = state === "recording" ? 1 : state === "pending" ? 2 : saving ? 3 : state === "idle" ? 0 : -1;
-  const receipt = receiptOf(event);
+  const receipt = receiptOf(event, live ? live.episode_count : null);
   const stateTitle = state === "unknown" && connected ? "等待状态" : TITLES[state];
 
   return (
@@ -112,6 +134,11 @@ export function CollectHud({ connected, episode, lifecycle, teleopStatus, keyBin
         <div className="hud__count">
           <b>{live ? live.episode_count : "—"}</b>
           <span>数据集已保存</span>
+          {live && (
+            <span className="hud__next-id">
+              {state === "idle" && !saving ? "下一条" : "当前"} {episodeName(live.episode_count)}
+            </span>
+          )}
         </div>
       </div>
 
