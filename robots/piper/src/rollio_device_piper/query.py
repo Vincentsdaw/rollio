@@ -53,13 +53,16 @@ def build_device_query_response(device_id: str) -> dict[str, Any]:
                                 "max": list(ARM_POSITION_MAX),
                             }
                         ],
-                        # Router metadata. The Grip relative-direct route bypasses Ruckig.
-                        # Joint speed/acceleration from the reviewed example report;
-                        # remaining router tuning follows Nero, not measured PiPER limits.
+                        # Joint limits for the 200 Hz Ruckig route. Velocity caps at
+                        # 1.5 rad/s, above the 30 Hz dataset P99 of 1.24 rad/s.
+                        # Firmware uses 0.01 rad/s² per count, so raw=500 means
+                        # 5.0 rad/s². The old 0.001 scale gave 0.5 rad/s².
+                        # Use 60% of the firmware reference to reduce tracking lag.
+                        # Cap jerk at 30 rad/s³ to smooth policy chunk transitions.
                         "motion_limits": {
-                            "max_velocity": [3.0] * ARM_DOF,
-                            "max_acceleration": [0.5] * ARM_DOF,
-                            "max_jerk": [100.0] * ARM_DOF,
+                            "max_velocity": [1.5] * ARM_DOF,
+                            "max_acceleration": [3.0] * ARM_DOF,
+                            "max_jerk": [30.0] * ARM_DOF,
                             "max_tracking_error": [0.25] * ARM_DOF,
                             "cartesian": {
                                 "max_linear_velocity": 1.0,
