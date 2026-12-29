@@ -1,0 +1,72 @@
+# Standalone rollio-device-cmd config for the dual-PiPER book-water client.
+# The PiPER and camera drivers must already be publishing on the listed bus roots.
+name = "book_water_observations"
+driver = "cmd"
+id = "book_water_observations"
+bus_root = "book_water_observations"
+
+# The standalone device config requires a channel. A disabled one exposes no
+# action publishers in the WebSocket manifest.
+[[channels]]
+channel_type = "unused"
+kind = "robot"
+enabled = false
+dof = 1
+
+[websocket]
+listen = "127.0.0.1:9100"
+max_clients = 1
+
+[[observations]]
+kind = "camera"
+device = "third_person"
+channel_type = "color"
+stream = "preview"
+
+[[observations]]
+kind = "camera"
+device = "wrist_left"
+channel_type = "color"
+stream = "preview"
+
+[[observations]]
+kind = "camera"
+device = "wrist_right"
+channel_type = "color"
+stream = "preview"
+
+[[observations]]
+kind = "robot_state"
+device = "piper_left"
+channel_type = "arm"
+state_kind = "joint_position"
+
+[[observations]]
+kind = "robot_state"
+device = "piper_left"
+channel_type = "arm"
+state_kind = "end_effector_pose"
+
+[[observations]]
+kind = "robot_state"
+device = "piper_left"
+channel_type = "gripper"
+state_kind = "parallel_position"
+
+[[observations]]
+kind = "robot_state"
+device = "piper_right"
+channel_type = "arm"
+state_kind = "joint_position"
+
+[[observations]]
+kind = "robot_state"
+device = "piper_right"
+channel_type = "arm"
+state_kind = "end_effector_pose"
+
+[[observations]]
+kind = "robot_state"
+device = "piper_right"
+channel_type = "gripper"
+state_kind = "parallel_position"
