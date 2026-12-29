@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "arrange_book_and_cup": {
+    "stable_s": 3.0,
+    "allow_auto_commit": false,
+    "phase": "arrange_verify",
+    "questions": {
+      "book_status": {
+        "type": "choice",
+        "instructions": "Evaluate the book relative to the bookshelf across all three views.",
+        "criteria": {
+          "upright_leaning": "Book is upright, leaning stably against the bookshelf, and released.",
+          "in_progress": "Book is still on the table or being held/moved by an arm.",
+          "bad_placement": "Book lies flat, fell over, slipped, or is stuck.",
+          "insufficient_evidence": "Target area is occluded, blurry, or support cannot be verified."
+        }
+      },
+      "cup_status": {
+        "type": "choice",
+        "instructions": "Evaluate the cup relative to the coaster across all three views.",
+        "criteria": {
+          "on_coaster": "Cup base is fully inside the coaster, upright, and released.",
+          "edge_or_outside": "Cup rests on the coaster edge, outside, tilted, or knocked over.",
+          "in_progress": "Cup is still held by a gripper or has not reached the coaster.",
+          "insufficient_evidence": "Coaster boundary or cup base is occluded or unclear."
+        }
+      },
+      "bimanual_safe_clear": {
+        "type": "noul",
+        "instructions": "Are both left and right grippers open, clear of the book and cup, and free of collision or pinch risk?"
+      },
+      "cup_box": {
+        "type": "bbox",
+        "instructions": "Locate the cup in the third-person view.",
+        "image": 0
+      },
+      "coaster_box": {
+        "type": "bbox",
+        "instructions": "Locate the coaster in the third-person view.",
+        "image": 0
+      }
+    }
+  },
+  "pour_water_into_cup": {
+    "stable_s": 3.0,
+    "allow_auto_commit": false,
+    "phase": "pour_verify",
+    "questions": {},
+    "status": "PENDING_DATA_AND_HANDOFF"
+  }
+}

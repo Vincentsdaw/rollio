@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#080d14" />
+    <title>Rollio Harness · 双臂指挥台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/ui.css" />
+    <script type="importmap">
+      { "imports": { "three": "/three.js" } }
+    </script>
+    <script src="/icons.js" defer></script>
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar row">
+        <div class="brand row">
+          <svg width="33" height="32" viewBox="0 0 31 30" aria-hidden="true">
+            <path d="M10 2H24Q33 2 28 11L23 18H15L21 9H12L7 17H0Z" fill="var(--a)" />
+            <path d="M8 19H21L26 28H17L13 21L8 28H1Z" fill="currentColor" /></svg
+          >Rollio<span>HARNESS</span>
+        </div>
+        <nav class="row">
+          <button data-tab="0" aria-pressed="true">
+            <i data-lucide="layout-dashboard"></i>任务指挥台</button
+          ><button data-tab="1"><i data-lucide="activity"></i>起步诊断</button
+          ><button data-tab="2"><i data-lucide="shield-check"></i>接入检查</button>
+        </nav>
+        <div class="spacer"></div>
+        <span class="quiet row safe"><i data-lucide="lock-keyhole"></i>只读模式</span>
+        <button class="mic" id="mic"><i data-lucide="audio-lines"></i>语音助手</button>
+      </div>
+    </header>
+    <main>
+      <div id="loading">正在读取本地演示数据…</div>
+      <section data-page="0" hidden>
+        <div class="title row">
+          <div class="heading">
+            <div class="eyebrow">PIPER &nbsp; / &nbsp; DUAL ARM</div>
+            <h1 id="name">双臂数字孪生</h1>
+          </div>
+          <div class="chip" id="badge">离线回放</div>
+          <div class="spacer"></div>
+          <button id="speak" class="round" title="播报当前状态" aria-label="播报当前状态">
+            <i data-lucide="volume-2"></i>
+          </button>
+          <div class="seg row">
+            <button id="record" aria-pressed="true">示教回放</button
+            ><button id="live" disabled title="启动时添加 --observe 可启用只读订阅">
+              <i data-lucide="radio"></i>现场观测
+            </button>
+          </div>
+        </div>
+        <div class="layout">
+          <div class="left">
+            <div class="stage panel" id="stage">
+              <div id="twin"></div>
+              <div class="topTools row">
+                <span class="pill row"><b class="dot"></b><span id="viewName">3D 数字孪生</span></span>
+                <div class="spacer"></div>
+                <button id="trail" class="pill" aria-pressed="true" aria-label="末端轨迹">
+                  <i data-lucide="route"></i><span>末端轨迹</span>
+                </button>
+                <button id="home" class="pill" title="恢复视角" aria-label="恢复视角">
+                  <i data-lucide="scan"></i>
+                </button>
+                <button id="enlarge" class="pill" title="全屏切换" aria-label="全屏切换">
+                  <i data-lucide="maximize"></i>
+                </button>
+              </div>
+              <div id="views" class="views">
+                <button data-view="top">俯视</button><button data-view="front">正视</button
+                ><button data-view="side">侧视</button>
+              </div>
+              <div class="bottomTools row">
+                <span class="mono" id="frame"></span><span class="spacer"></span
+                ><span id="stageNote">拖动旋转 · 滚轮缩放</span>
+              </div>
+              <div id="notice" hidden role="status"></div>
+            </div>
+            <div class="cameras" id="cams"></div>
+          </div>
+          <aside>
+            <div class="panel flow">
+              <div class="paneltitle row">
+                <i data-lucide="workflow"></i>
+                <h2>任务流程</h2>
+                <span class="spacer"></span><span class="small">离线演练</span>
+              </div>
+              <div id="steps"></div>
+              <div id="detail" aria-live="polite"></div>
+            </div>
+            <div class="panel telemetry">
+              <div class="paneltitle row">
+                <i data-lucide="sliders-horizontal"></i>
+                <h2>双臂反馈</h2>
+                <span class="spacer"></span><span class="small" id="feedback">示教记录</span>
+              </div>
+              <div class="gauges" id="gauges"></div>
+              <div id="joints"></div>
+            </div>
+          </aside>
+          <div class="panel transport row">
+            <div class="row controls">
+              <button id="prev" title="上一个爪宽事件" aria-label="上一个爪宽事件">
+                <i data-lucide="skip-back"></i>
+              </button>
+              <button id="play" aria-label="播放"><i data-lucide="play"></i></button>
+              <button id="next" title="下一个爪宽事件" aria-label="下一个爪宽事件">
+                <i data-lucide="skip-forward"></i>
+              </button>
+            </div>
+            <div class="timeline">
+              <div class="row">
+                <label for="time" id="moment">示教时间轴</label><span class="spacer"></span
+                ><span class="mono" id="clock"></span>
+              </div>
+              <div id="track">
+                <input aria-label="示教时间轴" type="range" min="0" step="1" value="0" id="time" />
+              </div>
+            </div>
+            <select id="rate" aria-label="回放速度">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </div>
+        </div>
+        <footer class="row">
+          <span id="source"></span><span>URDF 关节运动学 · 外壳及双臂安装位姿为示意，未经现场标定</span>
+        </footer>
+      </section>
+      <section data-page="1" hidden>
+        <div class="title row">
+          <div class="heading">
+            <div class="eyebrow">DIAGNOSTICS &nbsp; / &nbsp; RTC</div>
+            <h1>倒水起步诊断</h1>
+          </div>
+          <span class="chip">历史记录</span>
+        </div>
+        <div class="analysis">
+          <div class="panel pad">
+            <h2>离开零位耗时</h2>
+            <p class="quiet">
+              从首条执行反馈起，任一关节距零位达到 0.05 rad。橙色表示观察结束时仍未离开。
+            </p>
+            <div id="history"></div>
+          </div>
+          <div class="panel pad" id="report"></div>
+        </div>
+        <footer>
+          仅列出零位附近开始且有反馈的倒水执行记录，最多扫描最近 36 份日志。未控制实验条件。
+        </footer>
+      </section>
+      <section data-page="2" hidden>
+        <div class="title row">
+          <div class="heading">
+            <div class="eyebrow">HARNESS &nbsp; / &nbsp; PREPARE</div>
+            <h1>接入检查</h1>
+          </div>
+          <span class="chip orange">实机执行已锁定</span>
+        </div>
+        <div id="shadow" class="panel pad">
+          <div class="row">
+            <h2>Shadow · 最近复核</h2>
+            <span class="spacer"></span><button id="refresh"><i data-lucide="refresh-cw"></i>刷新</button>
+          </div>
+          <p id="barrier"></p>
+          <div id="audit" class="mono"></div>
+        </div>
+        <div class="checks" id="checks"></div>
+        <footer>
+          配置来自本次控制台启动时的 Harness 快照。演练使用临时场景与模拟判断，未连接策略或视觉服务。
+        </footer>
+      </section>
+    </main>
+    <dialog id="voice" aria-labelledby="voiceTitle">
+      <div class="row">
+        <i data-lucide="audio-lines"></i>
+        <h2 id="voiceTitle">语音助手</h2>
+        <span class="spacer"></span
+        ><button id="closeVoice" aria-label="关闭"><i data-lucide="x"></i></button>
+      </div>
+      <div class="voice-center">
+        <button id="listen" aria-label="开始或结束录音"><i data-lucide="mic"></i></button>
+        <strong id="speechStatus" role="status">点击麦克风说话</strong>
+        <div class="small" id="speechHint">普通话 · 最长 5 秒 · 仅在本机处理</div>
+      </div>
+      <form class="row" id="voiceForm">
+        <input
+          id="typed"
+          autocomplete="off"
+          placeholder="也可输入指令，如「打开起步诊断」"
+          aria-label="文字指令"
+          maxlength="36"
+        /><button type="submit" aria-label="执行界面指令"><i data-lucide="arrow-up"></i></button>
+      </form>
+      <div class="examples"></div>
+      <div class="row">
+        <button id="read" class="mic"><i data-lucide="volume-2"></i>播报状态</button
+        ><button id="silent">停止播报</button>
+      </div>
+      <p class="small">仅操作界面、示教回放和播报。不会控制机械臂，不能替代硬件急停。</p>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+  </body>
+</html>

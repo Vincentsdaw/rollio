@@ -1,0 +1,9 @@
+{
+  "name": "rollio-harness-console",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "lucide": "0.468.0",
+    "three": "0.170.0"
+  }
+}

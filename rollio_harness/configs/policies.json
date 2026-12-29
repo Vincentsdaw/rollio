@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "book_cup_h50_pending": {
+    "dataset": "/data/rollio/datasets/piper/书本杯子归位-aligned-v21",
+    "selected": "PENDING_CHECKPOINT",
+    "control": {
+      "policy_url": "PENDING_POLICY_URL",
+      "exp_name": "full_delta_h50_aligned_v21_fp32_25k_seed42",
+      "prompt": "Put the book on the bookshelf and the cup on the coaster.",
+      "checkpoint_step": null,
+      "profile": "h50-aligned"
+    },
+    "training_rtc": {
+      "policy_url": "PENDING_POLICY_URL",
+      "exp_name": "full_delta_h50_aligned_v21_training_rtc_d20_fp32_25k_seed42",
+      "prompt": "Put the book on the bookshelf and the cup on the coaster.",
+      "checkpoint_step": null,
+      "profile": "h50-trained-rtc"
+    }
+  },
+  "pour_water_pending": {
+    "policy_url": "PENDING_POLICY_URL",
+    "checkpoint": "PENDING_TRAINING",
+    "handoff_pose": "PENDING_CALIBRATION"
+  }
+}

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rollio-harness"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.7", "httpx>=0.27", "numpy>=1.24", "pillow>=10"]
+
+[project.optional-dependencies]
+dashboard = ["aiohttp>=3.11,<4", "pyarrow>=14", "av>=14"]
+voice = ["vosk==0.3.45", "piper-tts==1.9.2"]
+data = ["pyarrow>=14", "av>=14"]
+rtc = ["websockets>=14,<15", "msgpack>=1"]
+test = ["pytest>=8", "ruff"]
+
+[project.scripts]
+rollio-harness = "rollio_harness.cli:main"
+
+[tool.setuptools]
+packages = ["rollio_harness", "rollio_harness.core", "rollio_harness.dashboard", "rollio_harness.adapters", "rollio_harness.evaluators", "rollio_harness.state", "rollio_harness.handoff", "rollio_harness.tools", "rollio_harness.data", "rollio_harness.calibration"]
+package-dir = {rollio_harness = "."}
+package-data = {rollio_harness = ["configs/*.json", "dashboard/static/*", "dashboard/package*.json", "dashboard/setup_voice.sh"]}
+
+[tool.pytest.ini_options]
+pythonpath = [".."]

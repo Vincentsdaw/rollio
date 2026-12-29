@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "tools": {
+    "arrange_book_and_cup": {
+      "enabled": true,
+      "policy_ref": "book_cup_h50_pending",
+      "allow_modes": [
+        "prepare",
+        "dry",
+        "shadow"
+      ],
+      "live_ready": false,
+      "blocked_reason": "PENDING: select winner between H50 control vs training_rtc checkpoint after GPU 1 finishes."
+    },
+    "pour_water_into_cup": {
+      "enabled": false,
+      "policy_ref": "pour_water_pending",
+      "allow_modes": [
+        "prepare"
+      ],
+      "live_ready": false,
+      "blocked_reason": "PENDING: subtask data not yet collected, trained, or evaluated."
+    }
+  }
+}

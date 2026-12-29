@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "provider": "valen_http_systemone",
+  "mode": "local_gguf",
+  "base_url": "http://127.0.0.1:18020",
+  "endpoint": "/v1/systemone",
+  "model": "valen-decision-1.5-4b",
+  "model_sha256": "PENDING_AFTER_LORA_EXPORT",
+  "timeout_s": 5.0,
+  "max_concurrent_questions": 6,
+  "follow_redirects": false,
+  "calibration": {
+    "status": "PENDING_CALIBRATION",
+    "temperature": 1.0,
+    "alpha_max_false_success_rate": 0.02,
+    "tau_ok": null,
+    "tau_esc": null,
+    "fallback_choice_min_confidence": 0.75,
+    "fallback_noul_true_min": 0.8,
+    "fallback_noul_false_max": 0.2,
+    "bbox_min_confidence": 0.5
+  },
+  "backend": "valen_4b_zeroshot"
+}
