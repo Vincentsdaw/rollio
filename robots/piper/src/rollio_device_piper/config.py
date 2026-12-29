@@ -40,6 +40,7 @@ class MotionConfig:
     home_on_exit: bool = False
     record_sent_actions: bool = False
     record_home_training_actions: bool = False
+    gripper_width_and_enable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +196,7 @@ def _parse_motion(raw) -> MotionConfig | None:
         "home_on_exit",
         "record_sent_actions",
         "record_home_training_actions",
+        "gripper_width_and_enable",
     }
     if unknown:
         raise ConfigError(f"unknown motion options: {sorted(unknown)}")
@@ -236,8 +238,12 @@ def _parse_motion(raw) -> MotionConfig | None:
         raise ConfigError("motion.record_home_training_actions must be a boolean")
     if record_home and (not record or effort is None):
         raise ConfigError("record_home_training_actions requires sent actions and gripper control")
+    width_and_enable = raw.get("gripper_width_and_enable", False)
+    if type(width_and_enable) is not bool or (width_and_enable and effort is None):
+        raise ConfigError("gripper_width_and_enable must be a boolean and requires gripper_effort_nm when enabled")
     return MotionConfig(
-        report, controller, allow_enable, effort, width, *home_flags, record, record_home
+        report, controller, allow_enable, effort, width, *home_flags, record, record_home,
+        width_and_enable,
     )
 
 

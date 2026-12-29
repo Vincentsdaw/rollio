@@ -168,6 +168,37 @@ class CommandRuntimeTests(unittest.TestCase):
         self.assertNotIn(("stop",), self.backend.calls)
         self.assertIn(5, self.ipc.reported)
 
+    def test_opt_in_gripper_command_applies_both_width_and_enable(self):
+        self.runtime.config = replace(
+            self.runtime.config,
+            motion=replace(
+                self.runtime.config.motion, gripper_effort_nm=1.0, gripper_width_and_enable=True
+            ),
+        )
+        self.runtime.gripper_stroke = 0.10
+        self.runtime.gripper_requested = True
+        self.runtime.gripper_entry_us = self.stamp()
+        self.backend.send_gripper_width = Mock()
+        self.backend.disable_gripper = Mock()
+        self.ipc.poll_gripper_target = Mock(
+            side_effect=[
+                ParallelVector2.from_values(self.stamp(), [0.04, 1.0]),
+                ParallelVector2.from_values(self.stamp() + 1, [0.06, 0.5]),
+                ParallelVector2.from_values(self.stamp() + 2, [0.03, 0.0]),
+                ParallelVector2.from_values(self.stamp() + 3, [0.02, 1.0]),
+            ]
+        )
+        self.runtime._step_gripper()
+        self.runtime._step_gripper()
+        self.backend.send_gripper_width.assert_called_once_with(0.04, 1.0)
+        self.assertTrue(self.runtime.gripper_active)
+        self.runtime._step_gripper()
+        self.backend.disable_gripper.assert_called_once_with()
+        self.assertFalse(self.runtime.gripper_active)
+        self.runtime._step_gripper()
+        self.backend.send_gripper_width.assert_called_with(0.02, 1.0)
+        self.assertTrue(self.runtime.gripper_active)
+
     def test_training_samples_cover_operator_park_and_retained_home(self):
         self.runtime.config = replace(
             self.runtime.config,

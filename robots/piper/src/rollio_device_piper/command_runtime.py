@@ -177,7 +177,7 @@ class ArmCommandRuntime:
             # The legacy arm-only motion configuration still drains read-only mode requests.
             self.ipc.poll_mode_change("gripper")
 
-    def _leave_gripper(self, *, record_training=False):
+    def _disable_gripper(self, *, record_training=False):
         if self.gripper_active:
             self.backend.disable_gripper()
             self.gripper_active = False
@@ -185,6 +185,9 @@ class ArmCommandRuntime:
                 self.ipc.publish_training_gripper(
                     round(self.wall_clock() * 1_000_000), self._last_sent_width_m, False
                 )
+
+    def _leave_gripper(self, *, record_training=False):
+        self._disable_gripper(record_training=record_training)
         if self.gripper_entry_us is not None:
             self.gripper_entry_us = None
             self._report_gripper_mode(DISABLED)
@@ -205,14 +208,18 @@ class ArmCommandRuntime:
             return
         if self._fresh("parallel_position", msg, self.gripper_entry_us) is None:
             return
+        if self.config.motion.gripper_width_and_enable:
+            if msg.len != 2 or msg.values[1] not in (0.0, 1.0):
+                return
+            if msg.values[1] == 0.0:
+                self._disable_gripper(record_training=True)
+                return
+        elif msg.len != 1:
+            return
         width = msg.values[0]
         # The coordinator computes width in f32 (70 mm may arrive as 0.0700000003).
         # Compare at the SDK's one-micrometre resolution.
-        if (
-            msg.len != 1
-            or not math.isfinite(width)
-            or not 0 <= width < self.gripper_stroke + 0.5e-6
-        ):
+        if not math.isfinite(width) or not 0 <= width < self.gripper_stroke + 0.5e-6:
             return
         self.gripper_active = True
         self.backend.send_gripper_width(width, self.config.motion.gripper_effort_nm)

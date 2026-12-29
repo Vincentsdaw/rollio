@@ -1631,6 +1631,7 @@ impl VectorSmoother {
             DEFAULT_MAX_TRACKING_ERROR,
         );
         let mut input = InputParameter::new(dof);
+        input.synchronization = ruckig::Synchronization::None;
         input.max_velocity = self.max_velocity.clone();
         input.max_acceleration =
             limit_vec(&self.limits.max_acceleration, dof, DEFAULT_MAX_ACCELERATION);
@@ -1682,7 +1683,35 @@ impl VectorSmoother {
             let engine = self.engine.as_mut().expect("engine initialized");
             for i in 0..dof {
                 engine.input.target_position[i] = target.get(i).copied().unwrap_or(0.0);
-                engine.input.target_velocity[i] = velocity.get(i).copied().unwrap_or(0.0);
+                let pos_err = engine.input.target_position[i] - engine.input.current_position[i];
+                let v_est = velocity.get(i).copied().unwrap_or(0.0);
+                engine.input.target_velocity[i] = if pos_err == 0.0 || v_est * pos_err <= 0.0 {
+                    0.0
+                } else {
+                    let dir = pos_err.signum();
+                    let v0_same = (engine.input.current_velocity[i] * dir).max(0.0);
+                    let a_max = engine.input.max_acceleration[i];
+                    let distance = pos_err.abs();
+                    // Leave half the acceleration budget for reaching the waypoint
+                    // without a run-up in the opposite direction.
+                    let v_cap = (v0_same * v0_same + a_max * distance).sqrt();
+                    let speed = v_est.abs().min(v_cap);
+                    if speed <= v0_same {
+                        dir * speed
+                    } else {
+                        // Bound the time available to gain speed using the largest
+                        // average speed of a symmetric jerk-limited ramp.
+                        let ramp_time = 2.0 * distance / (v0_same + speed);
+                        let j_max = engine.input.max_jerk[i];
+                        let jerk_ramp_time = a_max / j_max;
+                        let speed_gain = if ramp_time < 2.0 * jerk_ramp_time {
+                            j_max * (0.5 * ramp_time).powi(2)
+                        } else {
+                            a_max * (ramp_time - jerk_ramp_time)
+                        };
+                        dir * speed.min(v0_same + speed_gain)
+                    }
+                };
             }
         }
 
@@ -3992,6 +4021,96 @@ mod tests {
     // -------------------------------------------------------------------
     // Vector smoother
     // -------------------------------------------------------------------
+
+    #[test]
+    fn vector_smoother_piper_rtc_target_moves_forward_without_run_up() {
+        const START_DEG: f64 = 11.2;
+        const END_DEG: f64 = 71.5;
+        const J2: usize = 1;
+        const LEADER_HISTORY: u64 = 4;
+        const PEAK_SAMPLE: u64 = 25;
+        const CRUISE_SAMPLE: u64 = PEAK_SAMPLE + 3;
+        let start = START_DEG.to_radians();
+        let end = END_DEG.to_radians();
+        let mut smoother = VectorSmoother::new(
+            MotionLimits::uniform(6, 1.5, 3.0, 30.0, 0.25),
+            0.005,
+            true,
+            RobotCommandKind::JointPosition,
+            ChannelCommandDefaults::default(),
+            LeaderVelocityFilterConfig::default(),
+        );
+        let mut follower = [0.0, start, 0.0, 0.0, 0.0, 0.0];
+        smoother.seed(&follower);
+        let mut target = follower;
+        // Establish a fast leader estimate while the follower is held at start.
+        for sample in 0..LEADER_HISTORY {
+            target[J2] = start + 0.003 - (LEADER_HISTORY - sample) as f64 * 1.5 / 30.0;
+            smoother.set_target(&target, sample * 1_000_000 / 30);
+        }
+
+        let mut min_q = start;
+        let mut min_v: f64 = 0.0;
+        let mut max_steady_error: f64 = 0.0;
+        let mut max_error: f64 = 0.0;
+        let mut sample = 0_u64;
+        while target[J2] < end {
+            // Start with a close waypoint and a fast estimate, then ramp up to
+            // 1.5 rad/s and finish the rising leg at 1.2 rad/s.
+            let speed = if sample <= PEAK_SAMPLE {
+                sample as f64 * 0.06
+            } else {
+                (1.5 - (sample - PEAK_SAMPLE) as f64 * 0.1).max(1.2)
+            };
+            target[J2] = if sample == 0 {
+                start + 0.003
+            } else {
+                (target[J2] + speed / 30.0).min(end)
+            };
+            target[2] += 0.02 / 30.0;
+            let leader_tick = sample + LEADER_HISTORY;
+            let timestamp_us = leader_tick * 1_000_000 / 30;
+            smoother.set_target(&target, timestamp_us);
+            if sample == 0 {
+                let estimate = smoother.velocity_filter.as_ref().unwrap().filtered[J2];
+                assert!((1.2..=1.5).contains(&estimate));
+            }
+
+            // Sample the six-axis command at 200 Hz with an ideal following
+            // plant so the tracking-error guard uses the prior command.
+            let first_tick = timestamp_us.div_ceil(5_000);
+            let next_tick = ((leader_tick + 1) * 1_000_000 / 30).div_ceil(5_000);
+            for _ in first_tick..next_tick {
+                let Some(ForwardedCommand::JointPosition(cmd)) = smoother.tick(Some(&follower))
+                else {
+                    panic!("expected a six-axis joint command");
+                };
+                assert_eq!(cmd.values[0], 0.0);
+                follower.copy_from_slice(&cmd.values[..6]);
+                min_q = min_q.min(follower[J2]);
+                min_v = min_v.min(smoother.engine.as_ref().unwrap().input.current_velocity[J2]);
+                let error = (target[J2] - follower[J2]).abs();
+                max_error = max_error.max(error);
+                if sample >= CRUISE_SAMPLE {
+                    max_steady_error = max_steady_error.max(error);
+                }
+            }
+            sample += 1;
+        }
+
+        assert!(min_q >= start - 1e-4, "minimum position: {min_q} rad");
+        assert!(min_v >= -1e-9, "reverse velocity: {min_v} rad/s");
+        assert!(
+            max_error.to_degrees() < 10.0,
+            "peak error exceeds 10°: {:.3}°",
+            max_error.to_degrees()
+        );
+        assert!(
+            max_steady_error.to_degrees() < 8.0,
+            "steady error exceeds 8°: {:.3}°",
+            max_steady_error.to_degrees()
+        );
+    }
 
     #[test]
     fn vector_smoother_converges_to_target() {

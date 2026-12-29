@@ -126,8 +126,9 @@ class MotionIpc(ReadOnlyIpc):
                 service = self._open(command_topic(config.bus_root, kind), payload)
                 self.command_subscribers[kind] = service.subscriber_builder().create()
             if config.motion.gripper_effort_nm is not None:
+                kind = "parallel_width_and_enable" if config.motion.gripper_width_and_enable else "parallel_position"
                 service = self._open(
-                    f"{config.bus_root}/gripper/commands/parallel_position", ParallelVector2
+                    f"{config.bus_root}/gripper/commands/{kind}", ParallelVector2
                 )
                 self.command_subscribers["parallel_position"] = (
                     service.subscriber_builder().create()
