@@ -1,0 +1,7 @@
+{
+  "policy_url": "ws://127.0.0.1:18012",
+  "exp_name": "full_delta_h50_aligned_v21_training_rtc_d20_fp32_25k_seed42",
+  "prompt": "Put the book on the bookshelf and the cup on the coaster.",
+  "checkpoint_step": 24999,
+  "profile": "h50-trained-rtc"
+}

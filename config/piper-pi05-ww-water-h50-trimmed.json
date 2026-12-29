@@ -1,0 +1,7 @@
+{
+  "policy_url": "ws://127.0.0.1:18012",
+  "exp_name": "full_delta_h50_ww_water_trimmed_fp32_10k_seed42",
+  "prompt": "Pick up the mineral water bottle on the table and pour water into the cup",
+  "checkpoint_step": 9999,
+  "profile": "ww-water-h50-trimmed"
+}
